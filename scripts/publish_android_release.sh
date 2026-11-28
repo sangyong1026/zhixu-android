@@ -94,9 +94,38 @@ dir="$1"
 fname="$2"
 mv -f "$dir/${fname}.part" "$dir/$fname"
 mv -f "$dir/latest.json.part" "$dir/latest.json"
+python3 - "$dir/latest.json" "$dir/releases.json" <<'PY'
+import json, sys
+from pathlib import Path
+
+latest_path = Path(sys.argv[1])
+releases_path = Path(sys.argv[2])
+latest = json.loads(latest_path.read_text(encoding="utf-8"))
+entry = {
+    "versionCode": int(latest.get("versionCode") or 0),
+    "versionName": str(latest.get("versionName") or ""),
+    "filename": str(latest.get("filename") or ""),
+    "sizeBytes": int(latest.get("sizeBytes") or 0),
+    "notes": str(latest.get("notes") or ""),
+    "publishedAt": str(latest.get("publishedAt") or ""),
+}
+existing = []
+if releases_path.is_file():
+    try:
+        loaded = json.loads(releases_path.read_text(encoding="utf-8"))
+        if isinstance(loaded, list):
+            existing = [x for x in loaded if isinstance(x, dict)]
+    except Exception:
+        existing = []
+filtered = [x for x in existing if int(x.get("versionCode") or 0) != entry["versionCode"]]
+updated = sorted([entry] + filtered, key=lambda x: (int(x.get("versionCode") or 0), str(x.get("publishedAt") or "")), reverse=True)[:20]
+part = releases_path.with_name("releases.json.part")
+part.write_text(json.dumps(updated, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+part.replace(releases_path)
+PY
 chown -R zhixu:zhixu "$dir"
 chmod 700 "$dir"
-chmod 640 "$dir/$fname" "$dir/latest.json"
+chmod 640 "$dir/$fname" "$dir/latest.json" "$dir/releases.json"
 ls -1t "$dir"/zhixu-*.apk 2>/dev/null | tail -n +4 | xargs -r rm -f
 ls -lh "$dir"
 REMOTE_SH
