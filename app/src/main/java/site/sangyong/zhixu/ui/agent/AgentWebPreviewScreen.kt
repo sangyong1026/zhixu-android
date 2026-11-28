@@ -48,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -137,7 +138,7 @@ fun AgentWebPreviewScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp)
+                .height(52.dp)
                 .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -149,13 +150,16 @@ fun AgentWebPreviewScreen(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(end = 6.dp)
+                    .padding(horizontal = 4.dp),
+                horizontalAlignment = if (isSpeakerDoc) Alignment.CenterHorizontally else Alignment.Start,
+                verticalArrangement = Arrangement.Center
             ) {
                 Text(
                     text = title.ifBlank { "实时预览" },
                     style = MaterialTheme.typography.titleSmall,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = if (isSpeakerDoc) TextAlign.Center else TextAlign.Start
                 )
                 Text(
                     text = when (exportKind) {
@@ -164,20 +168,17 @@ fun AgentWebPreviewScreen(
                         "speaker_html" -> "讲稿文档预览"
                         else -> "HTML 成果预览"
                     },
-                    style = MaterialTheme.typography.labelSmall
+                    style = MaterialTheme.typography.labelSmall,
+                    textAlign = if (isSpeakerDoc) TextAlign.Center else TextAlign.Start
                 )
             }
 
             if (isSpeakerDoc) {
-                ZhixuLightButton(
-                    onClick = { showSettingsSheet = true },
-                    softBackground = true,
-                    chromeHeight = 34.dp,
-                    contentPadding = PaddingValues(horizontal = 10.dp)
-                ) {
-                    Icon(Lucide.SlidersHorizontal, contentDescription = null, modifier = Modifier.size(14.dp))
-                    Text("设置", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                }
+                ZhixuIconButton(
+                    icon = Lucide.SlidersHorizontal,
+                    contentDescription = "阅读设置",
+                    onClick = { showSettingsSheet = true }
+                )
             } else if (canExportPdf) {
                 ZhixuLightButton(
                     onClick = {
@@ -205,7 +206,8 @@ fun AgentWebPreviewScreen(
                     enabled = !exportingPdf,
                     softBackground = true,
                     chromeHeight = 32.dp,
-                    contentPadding = PaddingValues(horizontal = 10.dp)
+                    contentPadding = PaddingValues(horizontal = 10.dp),
+                    modifier = Modifier.padding(end = 8.dp)
                 ) {
                     if (exportingPdf) {
                         CircularProgressIndicator(

@@ -597,16 +597,12 @@ fun PresentationsScreen(
                             )
                         }
                         if (!dialog.isLoading && dialog.slides.isNotEmpty()) {
-                            ZhixuLightButton(
-                                onClick = { showNotesFontBar = !showNotesFontBar },
-                                activeTint = showNotesFontBar,
-                                softBackground = !showNotesFontBar,
-                                chromeHeight = 32.dp,
-                                contentPadding = PaddingValues(horizontal = 9.dp)
-                            ) {
-                                Icon(Lucide.SlidersHorizontal, contentDescription = null, modifier = Modifier.size(12.dp))
-                                Text("设置", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                            }
+                            ZhixuIconButton(
+                                icon = Lucide.SlidersHorizontal,
+                                contentDescription = "字号设置",
+                                tint = if (showNotesFontBar) ZhixuColors.CinnabarRed else ZhixuColors.InkMuted,
+                                onClick = { showNotesFontBar = !showNotesFontBar }
+                            )
                         }
                         if (!dialog.isLoading && dialog.slides.any { it.notes.isNotBlank() }) {
                             ZhixuLightButton(

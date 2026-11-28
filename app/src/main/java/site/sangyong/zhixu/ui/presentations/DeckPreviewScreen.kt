@@ -54,6 +54,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -123,7 +124,7 @@ fun DeckPreviewScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp)
+                .height(52.dp)
                 .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -132,27 +133,31 @@ fun DeckPreviewScreen(
                 contentDescription = "返回",
                 onClick = onBack
             )
-            Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleSmall,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
                 )
                 Text(
                     text = "原生 PDF 预览 · ${appSettings.pdfPagingMode.label}",
-                    style = MaterialTheme.typography.labelSmall
+                    style = MaterialTheme.typography.labelSmall,
+                    textAlign = TextAlign.Center
                 )
             }
-            ZhixuLightButton(
-                onClick = { showSettingsSheet = true },
-                softBackground = true,
-                chromeHeight = 34.dp,
-                contentPadding = PaddingValues(horizontal = 10.dp)
-            ) {
-                Icon(Lucide.SlidersHorizontal, contentDescription = null, modifier = Modifier.size(14.dp))
-                Text("设置", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            }
+            ZhixuIconButton(
+                icon = Lucide.SlidersHorizontal,
+                contentDescription = "阅读设置",
+                onClick = { showSettingsSheet = true }
+            )
         }
 
         ZhixuHairline()

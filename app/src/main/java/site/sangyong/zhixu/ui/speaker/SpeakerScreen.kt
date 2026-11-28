@@ -206,45 +206,46 @@ fun SpeakerScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        // 1. Compact Top Bar (48dp)
-        Row(
+        // 1. Compact Top Bar (52dp, mathematically centered title + icon-only controls)
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp)
-                .padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+                .height(52.dp)
+                .padding(horizontal = 4.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                ZhixuIconButton(
-                    icon = Lucide.ChevronLeft,
-                    contentDescription = "返回",
-                    onClick = onBack
-                )
-                Text(
-                    text = "演讲讲稿",
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            ZhixuIconButton(
+                icon = Lucide.ChevronLeft,
+                contentDescription = "返回",
+                onClick = onBack,
+                modifier = Modifier.align(Alignment.CenterStart)
+            )
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "演讲讲稿",
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 96.dp)
+            )
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.align(Alignment.CenterEnd)
+            ) {
                 ZhixuIconButton(
                     icon = if (auxExpanded) Lucide.ChevronUp else Lucide.ChevronDown,
                     contentDescription = if (auxExpanded) "收起同步与来源栏" else "展开同步与来源栏",
                     tint = ZhixuColors.InkMuted,
                     onClick = { auxExpanded = !auxExpanded }
                 )
-                ZhixuLightButton(
-                    onClick = { showSettingsSheet = true },
-                    softBackground = true,
-                    chromeHeight = 34.dp,
-                    contentPadding = PaddingValues(horizontal = 10.dp)
-                ) {
-                    Icon(Lucide.SlidersHorizontal, contentDescription = null, modifier = Modifier.size(14.dp))
-                    Text("设置", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                }
+                ZhixuIconButton(
+                    icon = Lucide.SlidersHorizontal,
+                    contentDescription = "阅读设置",
+                    tint = ZhixuColors.InkPrimary,
+                    onClick = { showSettingsSheet = true }
+                )
             }
         }
 
