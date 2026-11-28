@@ -67,8 +67,10 @@ import com.composables.icons.lucide.FileText
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Presentation
 import com.composables.icons.lucide.Share2
+import com.composables.icons.lucide.SlidersHorizontal
 import com.composables.icons.lucide.Trash2
 import com.composables.icons.lucide.X
+import kotlin.math.roundToInt
 import site.sangyong.zhixu.core.theme.ZhixuColors
 import site.sangyong.zhixu.core.theme.ZhixuSerif
 import site.sangyong.zhixu.core.ui.ZhixuCard
@@ -92,6 +94,7 @@ fun PresentationsScreen(
     onOpenLocalHtmlPreview: (title: String, localHtml: File) -> Unit = { _, _ -> }
 ) {
     val state by viewModel.uiState.collectAsState()
+    val builtinFontSp by viewModel.builtinFontSp.collectAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
     var popupItem by remember { mutableStateOf<PresentationCardItem?>(null) }
@@ -544,6 +547,7 @@ fun PresentationsScreen(
 
     // Built-in Slide-by-Slide Speaker Notes Popup
     state.notesDialog?.let { dialog ->
+        var showNotesFontBar by remember(dialog.item.id) { mutableStateOf(false) }
         Dialog(
             onDismissRequest = viewModel::dismissDeckNotes,
             properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -592,6 +596,18 @@ fun PresentationsScreen(
                                 color = ZhixuColors.InkMuted
                             )
                         }
+                        if (!dialog.isLoading && dialog.slides.isNotEmpty()) {
+                            ZhixuLightButton(
+                                onClick = { showNotesFontBar = !showNotesFontBar },
+                                activeTint = showNotesFontBar,
+                                softBackground = !showNotesFontBar,
+                                chromeHeight = 32.dp,
+                                contentPadding = PaddingValues(horizontal = 9.dp)
+                            ) {
+                                Icon(Lucide.SlidersHorizontal, contentDescription = null, modifier = Modifier.size(12.dp))
+                                Text("设置", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
                         if (!dialog.isLoading && dialog.slides.any { it.notes.isNotBlank() }) {
                             ZhixuLightButton(
                                 onClick = {
@@ -621,6 +637,41 @@ fun PresentationsScreen(
                             contentDescription = "关闭讲稿",
                             onClick = viewModel::dismissDeckNotes
                         )
+                    }
+
+                    if (showNotesFontBar && !dialog.isLoading && dialog.slides.isNotEmpty()) {
+                        ZhixuHairline()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(ZhixuColors.PanelBg)
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "讲稿字号 · ${builtinFontSp.roundToInt()}sp",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = ZhixuColors.InkPrimary
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ZhixuLightButton(
+                                    onClick = { viewModel.adjustBuiltinFont(-1f) },
+                                    chromeHeight = 30.dp,
+                                    contentPadding = PaddingValues(horizontal = 10.dp)
+                                ) {
+                                    Text("A− 缩小", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                                ZhixuLightButton(
+                                    onClick = { viewModel.adjustBuiltinFont(+1f) },
+                                    chromeHeight = 30.dp,
+                                    contentPadding = PaddingValues(horizontal = 10.dp)
+                                ) {
+                                    Text("A+ 放大", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
                     }
 
                     ZhixuHairline()
@@ -841,8 +892,8 @@ fun PresentationsScreen(
                                                     )
                                                     Text(
                                                         text = slide.notes.trim().ifEmpty { "（本页暂未填写讲稿）" },
-                                                        fontSize = 13.5.sp,
-                                                        lineHeight = 21.sp,
+                                                        fontSize = builtinFontSp.sp,
+                                                        lineHeight = (builtinFontSp * 1.55f).sp,
                                                         color = if (slide.notes.isNotBlank()) ZhixuColors.InkPrimary else ZhixuColors.InkMuted
                                                     )
                                                 }

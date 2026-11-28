@@ -27,18 +27,23 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -55,9 +60,12 @@ import androidx.compose.ui.unit.sp
 import com.composables.icons.lucide.ChevronLeft
 import com.composables.icons.lucide.ChevronRight
 import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.SlidersHorizontal
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.launch
 import me.saket.telephoto.zoomable.ZoomSpec
+import me.saket.telephoto.zoomable.ZoomableState
 import me.saket.telephoto.zoomable.rememberZoomableState
 import me.saket.telephoto.zoomable.zoomable
 import site.sangyong.zhixu.core.theme.ZhixuColors
@@ -74,6 +82,7 @@ import kotlin.math.roundToInt
 /**
  * Pure native PdfRenderer preview screen for exported HTML decks and standalone PDF notes (zero WebView).
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DeckPreviewScreen(
     title: String,
@@ -95,9 +104,12 @@ fun DeckPreviewScreen(
         onDispose { view.keepScreenOn = prev }
     }
 
+    val scope = rememberCoroutineScope()
     val totalPages = (pdfDoc?.pageCount ?: 1).coerceAtLeast(1)
     var currentPage by remember(pdfFilePath) { mutableIntStateOf(1) }
     var programmaticNonce by remember(pdfFilePath) { mutableIntStateOf(0) }
+    var showSettingsSheet by remember { mutableStateOf(false) }
+    var activeZoomState by remember(pdfFilePath) { mutableStateOf<ZoomableState?>(null) }
     val density = LocalDensity.current
     val pageAspects = remember(pdfFilePath) { mutableStateMapOf<Int, Float>() }
 
@@ -120,7 +132,7 @@ fun DeckPreviewScreen(
                 contentDescription = "返回",
                 onClick = onBack
             )
-            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleSmall,
@@ -131,6 +143,15 @@ fun DeckPreviewScreen(
                     text = "原生 PDF 预览 · ${appSettings.pdfPagingMode.label}",
                     style = MaterialTheme.typography.labelSmall
                 )
+            }
+            ZhixuLightButton(
+                onClick = { showSettingsSheet = true },
+                softBackground = true,
+                chromeHeight = 34.dp,
+                contentPadding = PaddingValues(horizontal = 10.dp)
+            ) {
+                Icon(Lucide.SlidersHorizontal, contentDescription = null, modifier = Modifier.size(14.dp))
+                Text("设置", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
         }
 
@@ -187,8 +208,10 @@ fun DeckPreviewScreen(
                             pageZoomFractions[pageIdx] = pageZoom.zoomFraction ?: 0f
                         }
 
-                        LaunchedEffect(pagerState.currentPage) {
-                            if (pagerState.currentPage != pageIdx) {
+                        LaunchedEffect(pagerState.currentPage, pageZoom) {
+                            if (pagerState.currentPage == pageIdx) {
+                                activeZoomState = pageZoom
+                            } else {
                                 scrollState.scrollTo(0)
                                 runCatching { pageZoom.resetZoom(snap()) }
                                 pageZoomFractions[pageIdx] = 0f
@@ -229,6 +252,9 @@ fun DeckPreviewScreen(
                         initialFirstVisibleItemIndex = (currentPage - 1).coerceIn(0, totalPages - 1)
                     )
                     val continuousZoom = rememberZoomableState(zoomSpec = ZoomSpec(maxZoomFactor = 3.5f))
+                    LaunchedEffect(continuousZoom) {
+                        activeZoomState = continuousZoom
+                    }
                     val isZoomed = (continuousZoom.zoomFraction ?: 0f) > 0.08f
                     val renderWidth = appSettings.pdfRenderQuality.computeRenderWidth(widthPx, isZoomed)
 
@@ -335,6 +361,57 @@ fun DeckPreviewScreen(
             ) {
                 Text("下一页", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 Icon(Lucide.ChevronRight, contentDescription = null, modifier = Modifier.size(15.dp))
+            }
+        }
+    }
+
+    if (showSettingsSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showSettingsSheet = false },
+            sheetState = sheetState,
+            containerColor = ZhixuColors.PaperBg
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("阅读设置", style = MaterialTheme.typography.titleMedium)
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = ZhixuColors.PanelBg,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text("PDF 缩放（支持双指自由缩放）", style = MaterialTheme.typography.titleSmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ZhixuLightButton(
+                                onClick = {
+                                    scope.launch { runCatching { activeZoomState?.resetZoom() } }
+                                    showSettingsSheet = false
+                                }
+                            ) { Text("适应屏幕", fontSize = 12.sp) }
+                            ZhixuLightButton(
+                                onClick = {
+                                    scope.launch { runCatching { activeZoomState?.zoomTo(1.5f) } }
+                                    showSettingsSheet = false
+                                }
+                            ) { Text("1.5x 放大", fontSize = 12.sp) }
+                            ZhixuLightButton(
+                                onClick = {
+                                    scope.launch { runCatching { activeZoomState?.zoomTo(2.0f) } }
+                                    showSettingsSheet = false
+                                }
+                            ) { Text("2.0x 特写", fontSize = 12.sp) }
+                        }
+                    }
+                }
             }
         }
     }

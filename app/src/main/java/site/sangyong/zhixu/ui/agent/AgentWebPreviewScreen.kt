@@ -25,13 +25,19 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -50,20 +57,24 @@ import com.composables.icons.lucide.CircleAlert
 import com.composables.icons.lucide.ExternalLink
 import com.composables.icons.lucide.FileText
 import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.SlidersHorizontal
 import com.composables.icons.lucide.X
 import kotlinx.coroutines.launch
 import site.sangyong.zhixu.core.theme.ZhixuColors
 import site.sangyong.zhixu.core.ui.ZhixuHairline
 import site.sangyong.zhixu.core.ui.ZhixuIconButton
 import site.sangyong.zhixu.core.ui.ZhixuLightButton
+import site.sangyong.zhixu.data.prefs.AppSettings
 import site.sangyong.zhixu.data.repository.ZhixuRepository
 import site.sangyong.zhixu.ui.speaker.SpeakerHtmlSanitizer
 import java.io.File
+import kotlin.math.roundToInt
 
 /**
  * Seamless warm-paper WebView screen reserved specifically for interactive HTML deck previews
  * (both drafts and published materials) and HTML agent artifacts, with optional on-demand PDF export.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun AgentWebPreviewScreen(
@@ -79,11 +90,28 @@ fun AgentWebPreviewScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val view = LocalView.current
     var isPageLoading by remember { mutableStateOf(true) }
     var exportingPdf by remember { mutableStateOf(false) }
     var exportStatus by remember { mutableStateOf("导出中") }
     var exportError by remember { mutableStateOf<String?>(null) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var showSettingsSheet by remember { mutableStateOf(false) }
+
+    val isSpeakerDoc = exportKind == "speaker_html" && localHtmlPath.isNotBlank()
+    val builtinFontSp by repo.prefs.builtinFontSpFlow.collectAsState(initial = 19f)
+    val appSettings by repo.prefs.appSettingsFlow.collectAsState(initial = AppSettings())
+    val textZoomPct = remember(builtinFontSp) {
+        ((builtinFontSp / 18f) * 100f).roundToInt().coerceIn(75, 165)
+    }
+
+    DisposableEffect(view, isSpeakerDoc, appSettings.keepScreenOn) {
+        val prev = view.keepScreenOn
+        if (isSpeakerDoc) {
+            view.keepScreenOn = appSettings.keepScreenOn
+        }
+        onDispose { view.keepScreenOn = prev }
+    }
 
     val canExportPdf = pdfExportable &&
         exportTargetId.isNotBlank() &&
@@ -140,7 +168,17 @@ fun AgentWebPreviewScreen(
                 )
             }
 
-            if (canExportPdf) {
+            if (isSpeakerDoc) {
+                ZhixuLightButton(
+                    onClick = { showSettingsSheet = true },
+                    softBackground = true,
+                    chromeHeight = 34.dp,
+                    contentPadding = PaddingValues(horizontal = 10.dp)
+                ) {
+                    Icon(Lucide.SlidersHorizontal, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Text("设置", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            } else if (canExportPdf) {
                 ZhixuLightButton(
                     onClick = {
                         if (!exportingPdf) {
@@ -230,8 +268,14 @@ fun AgentWebPreviewScreen(
         ZhixuHairline()
 
         val targetOrigin = remember(targetUrl) { originKey(targetUrl) }
-        val isSpeakerDoc = exportKind == "speaker_html" && localHtmlPath.isNotBlank()
         val isDarkTheme = ZhixuColors.IsDark
+
+        LaunchedEffect(webViewRef, isSpeakerDoc, textZoomPct) {
+            val wv = webViewRef ?: return@LaunchedEffect
+            if (isSpeakerDoc && wv.settings.textZoom != textZoomPct) {
+                wv.settings.textZoom = textZoomPct
+            }
+        }
 
         Box(
             modifier = Modifier
@@ -276,6 +320,9 @@ fun AgentWebPreviewScreen(
                         settings.displayZoomControls = false
                         settings.allowFileAccess = false
                         settings.allowContentAccess = false
+                        if (isSpeakerDoc) {
+                            settings.textZoom = textZoomPct
+                        }
                         webChromeClient = WebChromeClient()
                         webViewClient = object : WebViewClient() {
                             override fun onPageFinished(view: WebView?, url: String?) {
@@ -312,6 +359,11 @@ fun AgentWebPreviewScreen(
                         }
                         webViewRef = this
                     }
+                },
+                update = { wv ->
+                    if (isSpeakerDoc && wv.settings.textZoom != textZoomPct) {
+                        wv.settings.textZoom = textZoomPct
+                    }
                 }
             )
 
@@ -324,6 +376,71 @@ fun AgentWebPreviewScreen(
                     verticalArrangement = Arrangement.Center
                 ) {
                     CircularProgressIndicator(color = ZhixuColors.CinnabarRed)
+                }
+            }
+        }
+    }
+
+    if (isSpeakerDoc && showSettingsSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showSettingsSheet = false },
+            sheetState = sheetState,
+            containerColor = ZhixuColors.PaperBg
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("阅读设置", style = MaterialTheme.typography.titleMedium)
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = ZhixuColors.PanelBg,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("文档讲稿正文字号", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "${builtinFontSp.roundToInt()}sp",
+                                color = ZhixuColors.CinnabarRed,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            ZhixuLightButton(
+                                onClick = {
+                                    scope.launch { repo.prefs.setBuiltinFontSp((builtinFontSp - 1f).coerceIn(15f, 26f)) }
+                                }
+                            ) {
+                                Text("A− 缩小", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            ZhixuLightButton(
+                                onClick = {
+                                    scope.launch { repo.prefs.setBuiltinFontSp((builtinFontSp + 1f).coerceIn(15f, 26f)) }
+                                }
+                            ) {
+                                Text("A+ 放大", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            ZhixuLightButton(
+                                onClick = {
+                                    webViewRef?.scrollTo(0, 0)
+                                    showSettingsSheet = false
+                                }
+                            ) {
+                                Text("回到顶部", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
                 }
             }
         }
