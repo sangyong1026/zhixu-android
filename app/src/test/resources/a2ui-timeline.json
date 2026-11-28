@@ -1,0 +1,44 @@
+{
+  "id": 12,
+  "type": "createSurface",
+  "surfaceId": "fixture_research_timeline",
+  "catalogId": "zhixu.paper.v4",
+  "components": [
+    {
+      "id": "content",
+      "type": "Timeline",
+      "title": "文献演进",
+      "items": [
+        {
+          "id": "method_a",
+          "year": 2017,
+          "title": "工作 A",
+          "summary": "给出基础模型。",
+          "sourceRefs": [
+            "p1-1"
+          ]
+        },
+        {
+          "id": "method_b",
+          "year": 2020,
+          "title": "工作 B",
+          "summary": "扩展到分组评估。",
+          "sourceRefs": [
+            "p1-2"
+          ]
+        },
+        {
+          "id": "method_c",
+          "year": 2024,
+          "title": "工作 C",
+          "summary": "补充跨数据集结果。",
+          "representativeWork": "工作 C",
+          "sourceRefs": [
+            "p2-1"
+          ]
+        }
+      ]
+    }
+  ],
+  "dataModel": {}
+}

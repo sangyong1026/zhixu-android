@@ -1,0 +1,26 @@
+{
+  "operation_id": "33333333333333333333333333333333",
+  "conversation_id": "22222222222222222222222222222222",
+  "instruction": "比较选中两组的差异，并解释指标口径。",
+  "client_capabilities": {
+    "catalogs": [
+      "zhixu.paper.v3",
+      "zhixu.paper.v4"
+    ],
+    "features": [
+      "flowchart",
+      "data_table",
+      "ui_context"
+    ]
+  },
+  "ui_context": {
+    "source_task_id": "11111111111111111111111111111111",
+    "surface_id": "11111111111111111111111111111111_research",
+    "component_id": "content",
+    "kind": "data_table",
+    "row_ids": [
+      "control",
+      "treatment"
+    ]
+  }
+}

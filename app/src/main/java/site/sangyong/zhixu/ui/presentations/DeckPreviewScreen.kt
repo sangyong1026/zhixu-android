@@ -1,0 +1,377 @@
+package site.sangyong.zhixu.ui.presentations
+
+import android.graphics.Bitmap
+import androidx.compose.animation.core.snap
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.composables.icons.lucide.ChevronLeft
+import com.composables.icons.lucide.ChevronRight
+import com.composables.icons.lucide.Lucide
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.mapNotNull
+import me.saket.telephoto.zoomable.ZoomSpec
+import me.saket.telephoto.zoomable.rememberZoomableState
+import me.saket.telephoto.zoomable.zoomable
+import site.sangyong.zhixu.core.theme.ZhixuColors
+import site.sangyong.zhixu.core.ui.ZhixuHairline
+import site.sangyong.zhixu.core.ui.ZhixuIconButton
+import site.sangyong.zhixu.core.ui.ZhixuLightButton
+import site.sangyong.zhixu.data.pdf.NativePdfDocument
+import site.sangyong.zhixu.data.prefs.AppSettings
+import site.sangyong.zhixu.data.prefs.PdfPagingMode
+import java.io.File
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/**
+ * Pure native PdfRenderer preview screen for exported HTML decks and standalone PDF notes (zero WebView).
+ */
+@Composable
+fun DeckPreviewScreen(
+    title: String,
+    pdfFilePath: String,
+    appSettings: AppSettings = AppSettings(),
+    onBack: () -> Unit
+) {
+    val pdfDoc = remember(pdfFilePath) {
+        runCatching { NativePdfDocument(File(pdfFilePath)) }.getOrNull()
+    }
+    DisposableEffect(pdfDoc) {
+        onDispose { pdfDoc?.close() }
+    }
+
+    val view = LocalView.current
+    DisposableEffect(view, appSettings.keepScreenOn) {
+        val prev = view.keepScreenOn
+        view.keepScreenOn = appSettings.keepScreenOn
+        onDispose { view.keepScreenOn = prev }
+    }
+
+    val totalPages = (pdfDoc?.pageCount ?: 1).coerceAtLeast(1)
+    var currentPage by remember(pdfFilePath) { mutableIntStateOf(1) }
+    var programmaticNonce by remember(pdfFilePath) { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    val pageAspects = remember(pdfFilePath) { mutableStateMapOf<Int, Float>() }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ZhixuColors.PaperBg)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ZhixuIconButton(
+                icon = Lucide.ChevronLeft,
+                contentDescription = "返回",
+                onClick = onBack
+            )
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "原生 PDF 预览 · ${appSettings.pdfPagingMode.label}",
+                    style = MaterialTheme.typography.labelSmall
+                )
+            }
+        }
+
+        ZhixuHairline()
+
+        BoxWithConstraints(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .background(ZhixuColors.CanvasBg)
+        ) {
+            val widthPx = with(density) { maxWidth.toPx() }.roundToInt().coerceAtLeast(360)
+
+            when (appSettings.pdfPagingMode) {
+                PdfPagingMode.HORIZONTAL -> {
+                    val pagerState = rememberPagerState(
+                        initialPage = (currentPage - 1).coerceIn(0, totalPages - 1),
+                        pageCount = { totalPages }
+                    )
+                    val pageZoomFractions = remember(pdfFilePath) { mutableStateMapOf<Int, Float>() }
+                    val isCurrentZoomed = (pageZoomFractions[pagerState.currentPage] ?: 0f) > 0.04f
+
+                    LaunchedEffect(pagerState) {
+                        snapshotFlow { pagerState.settledPage }
+                            .distinctUntilChanged()
+                            .collect { settled ->
+                                val next = settled + 1
+                                if (currentPage != next) currentPage = next
+                            }
+                    }
+
+                    LaunchedEffect(programmaticNonce) {
+                        if (programmaticNonce > 0) {
+                            val targetIdx = (currentPage - 1).coerceIn(0, totalPages - 1)
+                            if (pagerState.currentPage != targetIdx) {
+                                pagerState.animateScrollToPage(targetIdx)
+                            }
+                        }
+                    }
+
+                    HorizontalPager(
+                        state = pagerState,
+                        beyondViewportPageCount = 1,
+                        pageSpacing = 10.dp,
+                        userScrollEnabled = !isCurrentZoomed,
+                        modifier = Modifier.fillMaxSize()
+                    ) { pageIdx ->
+                        val pageZoom = rememberZoomableState(zoomSpec = ZoomSpec(maxZoomFactor = 3.5f))
+                        val scrollState = rememberScrollState()
+                        val isPageZoomed = (pageZoom.zoomFraction ?: 0f) > 0.08f
+                        val renderWidth = appSettings.pdfRenderQuality.computeRenderWidth(widthPx, isPageZoomed)
+
+                        LaunchedEffect(pageZoom.zoomFraction) {
+                            pageZoomFractions[pageIdx] = pageZoom.zoomFraction ?: 0f
+                        }
+
+                        LaunchedEffect(pagerState.currentPage) {
+                            if (pagerState.currentPage != pageIdx) {
+                                scrollState.scrollTo(0)
+                                runCatching { pageZoom.resetZoom(snap()) }
+                                pageZoomFractions[pageIdx] = 0f
+                            }
+                        }
+
+                        val bitmap by produceState<Bitmap?>(initialValue = null, pdfDoc, pageIdx, renderWidth) {
+                            value = if (pdfDoc != null && pageIdx in 0 until pdfDoc.pageCount) {
+                                runCatching { pdfDoc.renderPage(pageIdx, renderWidth) }.getOrNull()
+                            } else null
+                        }
+                        val aspect = pageAspects[pageIdx] ?: 1.6f
+                        LaunchedEffect(pdfDoc, pageIdx) {
+                            if (pdfDoc != null && !pageAspects.containsKey(pageIdx)) {
+                                pageAspects[pageIdx] = pdfDoc.getPageAspectRatio(pageIdx)
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .zoomable(state = pageZoom)
+                                .verticalScroll(scrollState)
+                                .padding(10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            PreviewPdfSheet(
+                                bitmap = bitmap,
+                                aspectRatio = aspect,
+                                pageNumber = pageIdx + 1
+                            )
+                        }
+                    }
+                }
+
+                PdfPagingMode.VERTICAL_CONTINUOUS -> {
+                    val lazyListState = rememberLazyListState(
+                        initialFirstVisibleItemIndex = (currentPage - 1).coerceIn(0, totalPages - 1)
+                    )
+                    val continuousZoom = rememberZoomableState(zoomSpec = ZoomSpec(maxZoomFactor = 3.5f))
+                    val isZoomed = (continuousZoom.zoomFraction ?: 0f) > 0.08f
+                    val renderWidth = appSettings.pdfRenderQuality.computeRenderWidth(widthPx, isZoomed)
+
+                    LaunchedEffect(lazyListState) {
+                        snapshotFlow {
+                            val info = lazyListState.layoutInfo
+                            val visible = info.visibleItemsInfo
+                            if (visible.isEmpty()) return@snapshotFlow null
+                            val centerY = (info.viewportStartOffset + info.viewportEndOffset) / 2f
+                            visible.minByOrNull { item ->
+                                abs((item.offset + item.size / 2f) - centerY)
+                            }?.index?.plus(1)
+                        }
+                            .mapNotNull { it }
+                            .distinctUntilChanged()
+                            .collect { visiblePage ->
+                                if (currentPage != visiblePage) currentPage = visiblePage
+                            }
+                    }
+
+                    LaunchedEffect(programmaticNonce) {
+                        if (programmaticNonce > 0) {
+                            lazyListState.animateScrollToItem((currentPage - 1).coerceIn(0, totalPages - 1))
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zoomable(state = continuousZoom)
+                    ) {
+                        LazyColumn(
+                            state = lazyListState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(totalPages, key = { it }) { pageIdx ->
+                                val bitmap by produceState<Bitmap?>(initialValue = null, pdfDoc, pageIdx, renderWidth) {
+                                    value = if (pdfDoc != null && pageIdx in 0 until pdfDoc.pageCount) {
+                                        runCatching { pdfDoc.renderPage(pageIdx, renderWidth) }.getOrNull()
+                                    } else null
+                                }
+                                val aspect = pageAspects[pageIdx] ?: 1.6f
+                                LaunchedEffect(pdfDoc, pageIdx) {
+                                    if (pdfDoc != null && !pageAspects.containsKey(pageIdx)) {
+                                        pageAspects[pageIdx] = pdfDoc.getPageAspectRatio(pageIdx)
+                                    }
+                                }
+                                PreviewPdfSheet(
+                                    bitmap = bitmap,
+                                    aspectRatio = aspect,
+                                    pageNumber = pageIdx + 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        ZhixuHairline()
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(ZhixuColors.PanelBg)
+                .padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            ZhixuLightButton(
+                onClick = {
+                    if (currentPage > 1) {
+                        currentPage--
+                        programmaticNonce++
+                    }
+                },
+                enabled = currentPage > 1,
+                chromeHeight = 38.dp,
+                contentPadding = PaddingValues(horizontal = 11.dp)
+            ) {
+                Icon(Lucide.ChevronLeft, contentDescription = null, modifier = Modifier.size(15.dp))
+                Text("上一页", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+
+            Text(
+                text = "第 $currentPage / $totalPages 页",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = ZhixuColors.InkPrimary
+            )
+
+            ZhixuLightButton(
+                onClick = {
+                    if (currentPage < totalPages) {
+                        currentPage++
+                        programmaticNonce++
+                    }
+                },
+                enabled = currentPage < totalPages,
+                chromeHeight = 38.dp,
+                contentPadding = PaddingValues(horizontal = 11.dp)
+            ) {
+                Text("下一页", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Icon(Lucide.ChevronRight, contentDescription = null, modifier = Modifier.size(15.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun PreviewPdfSheet(
+    bitmap: Bitmap?,
+    aspectRatio: Float,
+    pageNumber: Int
+) {
+    if (bitmap == null) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = ZhixuColors.SheetWhite,
+            border = BorderStroke(1.dp, ZhixuColors.Hairline),
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(aspectRatio.coerceIn(0.45f, 2.0f))
+        ) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = ZhixuColors.CinnabarRed)
+            }
+        }
+    } else {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = Color.White,
+            border = BorderStroke(1.dp, ZhixuColors.Hairline),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = "预览第 $pageNumber 页",
+                contentScale = ContentScale.FillWidth,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}

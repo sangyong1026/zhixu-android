@@ -1,0 +1,65 @@
+{
+  "id": 12,
+  "type": "createSurface",
+  "surfaceId": "11111111111111111111111111111111_research",
+  "catalogId": "zhixu.paper.v4",
+  "components": [
+    {
+      "id": "content",
+      "type": "DataTable",
+      "title": "分组均值",
+      "columns": [
+        {
+          "id": "group",
+          "label": "组别",
+          "numeric": false
+        },
+        {
+          "id": "score",
+          "label": "分数",
+          "numeric": true,
+          "unit": "分",
+          "highlightBest": "max"
+        },
+        {
+          "id": "latency",
+          "label": "耗时",
+          "numeric": true,
+          "unit": "ms",
+          "highlightBest": "min"
+        }
+      ],
+      "rows": [
+        {
+          "id": "control",
+          "cells": {
+            "group": "Control",
+            "score": 75,
+            "latency": 130
+          }
+        },
+        {
+          "id": "treatment",
+          "cells": {
+            "group": "Treatment",
+            "score": 95,
+            "latency": 100
+          }
+        },
+        {
+          "id": "followup",
+          "cells": {
+            "group": "Follow-up",
+            "score": 95,
+            "latency": null
+          }
+        }
+      ],
+      "defaultSort": {
+        "columnId": "score",
+        "direction": "desc"
+      }
+    }
+  ],
+  "dataModel": {}
+}

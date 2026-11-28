@@ -1,0 +1,1508 @@
+package site.sangyong.zhixu.ui.agent
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.sse.EventSource
+import site.sangyong.zhixu.data.model.AGENT_VISUAL_INTENT_FLOWCHART
+import site.sangyong.zhixu.data.model.AgentAnnotationSelection
+import site.sangyong.zhixu.data.model.AgentContextWindowDto
+import site.sangyong.zhixu.data.model.AgentConversationDetailResponse
+import site.sangyong.zhixu.data.model.AgentConversationSummary
+import site.sangyong.zhixu.data.model.AgentFileDto
+import site.sangyong.zhixu.data.model.AgentOutputParser
+import site.sangyong.zhixu.data.model.AgentPaperSelection
+import site.sangyong.zhixu.data.model.AgentSseEvent
+import site.sangyong.zhixu.data.model.AgentTaskDto
+import site.sangyong.zhixu.data.model.AgentUiContextPayload
+import site.sangyong.zhixu.data.model.AgentUserActionPayload
+import site.sangyong.zhixu.data.model.PaperAnnotationDto
+import site.sangyong.zhixu.data.network.ZhixuNetworkClient
+import site.sangyong.zhixu.data.repository.ZhixuRepository
+import java.io.File
+import java.util.UUID
+
+data class SelectedPaperChip(
+    val paperId: String,
+    val title: String,
+    val totalPages: Int,
+    val selectedPages: List<Int> = emptyList() // empty = full paper
+) {
+    val label: String
+        get() = when {
+            selectedPages.isEmpty() -> "$title · 整篇"
+            selectedPages.size == 1 -> "$title · 第 ${selectedPages.first()} 页"
+            else -> "$title · 已选 ${selectedPages.size} 页"
+        }
+}
+
+data class SelectedAnnotationChip(
+    val annotationId: String,
+    val paperId: String,
+    val paperTitle: String,
+    val page: Int,
+    val quote: String,
+    val noteText: String,
+    val includeUnderstanding: Boolean = true
+) {
+    val label: String
+        get() = "${paperTitle.take(12)} · 第${page}页批注"
+}
+
+data class SelectedUiContextChip(
+    val payload: AgentUiContextPayload,
+    val label: String,
+    val defaultPrompt: String? = null
+)
+
+data class AgentUiState(
+    val aiEnabled: Boolean = true,
+    val conversations: List<AgentConversationSummary> = emptyList(),
+    val isLoadingConversations: Boolean = false,
+    val historySearchQuery: String = "",
+    val activeConversationId: String? = null,
+    val isLoadingThread: Boolean = false,
+    val thread: AgentConversationDetailResponse? = null,
+    val latestTask: AgentTaskDto? = null,
+    val streamingReply: String = "",
+    val liveContextWindow: AgentContextWindowDto? = null,
+    val liveAuxContextWindow: AgentContextWindowDto? = null,
+    val composerText: String = "",
+    val attachedPapers: List<SelectedPaperChip> = emptyList(),
+    val attachedAnnotations: List<SelectedAnnotationChip> = emptyList(),
+    val attachedFiles: List<AgentFileDto> = emptyList(),
+    val visualIntent: String? = null,
+    val availableResearchLayouts: List<String> = emptyList(),
+    val researchLayout: String? = null,
+    val webSearchAvailable: Boolean = false,
+    val webSearchEnabled: Boolean = false,
+    val uiContextAvailable: Boolean = false,
+    val attachedUiContext: SelectedUiContextChip? = null,
+    val myFiles: List<AgentFileDto> = emptyList(),
+    val myFilesTotalBytes: Long = 0L,
+    val isLoadingMyFiles: Boolean = false,
+    val isUploadingFile: Boolean = false,
+    val isSending: Boolean = false,
+    val isCancelling: Boolean = false,
+    val isRetrying: Boolean = false,
+    val isApplyingHistory: Boolean = false,
+    val isPreparingPreview: Boolean = false,
+    val deletingConversationId: String? = null,
+    val runningTaskSummary: RunningAgentBanner? = null,
+    val liveSurfaces: Map<String, JsonObject> = emptyMap(),
+    val errorMessage: String? = null,
+    val noticeMessage: String? = null
+)
+
+class AgentSessionCoordinator(
+    private val repo: ZhixuRepository,
+    private val onBackgroundTaskFinished: (RunningAgentBanner) -> Unit = {}
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val _uiState = MutableStateFlow(AgentUiState())
+    val uiState: StateFlow<AgentUiState> = _uiState.asStateFlow()
+
+    private var activeStream: EventSource? = null
+    private var trackingJob: Job? = null
+    private var resumeSyncJob: Job? = null
+    private var backgroundWatcherJob: Job? = null
+    private var backgroundWatchedTaskId: String? = null
+    private var isAgentScreenVisible: Boolean = false
+    private var lastNotifiedBannerKey: String? = null
+    private var bootstrapped = false
+
+    private var pendingOperationId: String? = null
+    private var pendingActionKey: String? = null
+    private var pendingActionOperationId: String? = null
+    private var pendingRetryTaskId: String? = null
+    private var pendingRetryOperationId: String? = null
+    private var lastSyncedReplyLength: Int = 0
+    private val webSearchByConversation = mutableMapOf<String, Boolean>()
+
+    fun bootstrapIfNeeded(forceSessionRefresh: Boolean = false) {
+        if (bootstrapped && !forceSessionRefresh) {
+            refreshConversations()
+            refreshCapabilities()
+            return
+        }
+        bootstrapped = true
+        scope.launch {
+            runCatching {
+                val session = repo.checkSession()
+                _uiState.value = _uiState.value.copy(aiEnabled = session.aiEnabled)
+                refreshCapabilities()
+                val convs = repo.getAgentConversations()
+                _uiState.value = _uiState.value.copy(conversations = convs)
+                if (_uiState.value.activeConversationId == null) {
+                    val running = convs.firstOrNull { it.state == "running" }
+                    if (running != null &&
+                        _uiState.value.attachedPapers.isEmpty() &&
+                        _uiState.value.attachedAnnotations.isEmpty() &&
+                        _uiState.value.attachedFiles.isEmpty() &&
+                        _uiState.value.visualIntent == null &&
+                        _uiState.value.composerText.isBlank()
+                    ) {
+                        openConversation(running.id)
+                    }
+                }
+            }.onFailure { err ->
+                _uiState.value = _uiState.value.copy(errorMessage = repo.network.formatThrowable(err))
+            }
+        }
+    }
+
+    fun setAgentScreenVisible(visible: Boolean) {
+        if (isAgentScreenVisible == visible) return
+        isAgentScreenVisible = visible
+        val current = _uiState.value
+        val nextBanner = AgentBannerReducer.resolveBannerOnAgentVisibilityChange(
+            currentBanner = current.runningTaskSummary,
+            visible = visible,
+            activeConversationId = current.activeConversationId
+        )
+        if (nextBanner != current.runningTaskSummary) {
+            _uiState.value = current.copy(runningTaskSummary = nextBanner)
+        }
+    }
+
+    fun dismissTaskBanner() {
+        val current = _uiState.value
+        val banner = current.runningTaskSummary ?: return
+        if (banner.isRunning) return
+        _uiState.value = current.copy(runningTaskSummary = null)
+    }
+
+    fun openBannerTask(taskId: String) {
+        val current = _uiState.value
+        val banner = current.runningTaskSummary
+        if (banner != null && !banner.isRunning && (banner.taskId == taskId || banner.conversationId == taskId)) {
+            _uiState.value = current.copy(runningTaskSummary = null)
+        }
+        if (_uiState.value.latestTask?.id != taskId) {
+            openConversation(taskId)
+        }
+    }
+
+    fun resyncRunningTaskOnResume() {
+        val current = _uiState.value
+        if (current.latestTask?.state == "running") {
+            resyncActiveTaskOnResume()
+        } else if (current.runningTaskSummary?.isRunning == true) {
+            refreshConversations()
+        }
+    }
+
+    fun refreshConversations() {
+        scope.launch {
+            _uiState.value = _uiState.value.copy(isLoadingConversations = true)
+            runCatching { repo.getAgentConversations() }
+                .onSuccess { convs ->
+                    val current = _uiState.value
+                    var banner = current.runningTaskSummary
+                    val running = convs.firstOrNull { it.state == "running" }
+                    if (banner == null || current.latestTask?.state != "running") {
+                        if (running != null && backgroundWatchedTaskId != running.id) {
+                            startBackgroundWatcher(running)
+                            banner = _uiState.value.runningTaskSummary
+                        } else if (running == null && backgroundWatchedTaskId == null) {
+                            banner = AgentBannerReducer.resolveBannerOnConversationList(
+                                currentBanner = banner,
+                                conversations = convs,
+                                isAgentScreenVisible = isAgentScreenVisible,
+                                activeConversationId = current.activeConversationId
+                            )
+                        }
+                    }
+                    publishState(
+                        _uiState.value.copy(
+                            conversations = convs,
+                            isLoadingConversations = false,
+                            runningTaskSummary = banner
+                        )
+                    )
+                }
+                .onFailure {
+                    _uiState.value = _uiState.value.copy(isLoadingConversations = false)
+                }
+        }
+    }
+
+    fun resyncActiveTaskOnResume() {
+        val current = _uiState.value
+        val task = current.latestTask ?: return
+        if (current.isLoadingThread || current.isSending || resumeSyncJob?.isActive == true) return
+        resumeSyncJob = scope.launch {
+            syncSingleTask(
+                taskId = task.id,
+                restartTracking = task.state == "running",
+                forceReplyFromServer = true
+            )
+        }
+    }
+
+    fun updateHistorySearch(query: String) {
+        _uiState.value = _uiState.value.copy(historySearchQuery = query)
+    }
+
+    fun updateComposerText(text: String) {
+        pendingOperationId = null
+        _uiState.value = _uiState.value.copy(composerText = text, errorMessage = null)
+    }
+
+    fun setFlowchartIntent(enabled: Boolean) {
+        val next = if (enabled) AGENT_VISUAL_INTENT_FLOWCHART else null
+        val nextLayout = if (enabled) null else _uiState.value.researchLayout
+        if (_uiState.value.visualIntent == next && _uiState.value.researchLayout == nextLayout) return
+        pendingOperationId = null
+        _uiState.value = _uiState.value.copy(
+            visualIntent = next,
+            researchLayout = nextLayout,
+            errorMessage = null
+        )
+    }
+
+    fun toggleFlowchartIntent() {
+        setFlowchartIntent(_uiState.value.visualIntent != AGENT_VISUAL_INTENT_FLOWCHART)
+    }
+
+    fun clearVisualIntent() {
+        pendingOperationId = null
+        _uiState.value = _uiState.value.copy(visualIntent = null)
+    }
+
+    fun setResearchLayout(layout: String?) {
+        val allowed = _uiState.value.availableResearchLayouts
+        val normalized = layout?.takeIf { it in allowed }
+        val nextIntent = if (normalized != null) null else _uiState.value.visualIntent
+        if (_uiState.value.researchLayout == normalized && _uiState.value.visualIntent == nextIntent) return
+        pendingOperationId = null
+        _uiState.value = _uiState.value.copy(
+            researchLayout = normalized,
+            visualIntent = nextIntent,
+            errorMessage = null
+        )
+    }
+
+    fun clearResearchLayout() {
+        pendingOperationId = null
+        _uiState.value = _uiState.value.copy(researchLayout = null)
+    }
+
+    fun refreshCapabilities() {
+        scope.launch {
+            val caps = runCatching { repo.getAgentCapabilities() }.getOrNull()
+            val webAvailable = caps?.webSearchAvailable ?: false
+            val uiCtxAvailable = caps?.uiContextAvailable ?: false
+            val layouts = caps?.availableResearchLayouts.orEmpty()
+            val current = _uiState.value
+            _uiState.value = current.copy(
+                availableResearchLayouts = layouts,
+                researchLayout = current.researchLayout?.takeIf { it in layouts },
+                webSearchAvailable = webAvailable,
+                webSearchEnabled = if (webAvailable) current.webSearchEnabled else false,
+                uiContextAvailable = uiCtxAvailable,
+                attachedUiContext = if (uiCtxAvailable) current.attachedUiContext else null
+            )
+        }
+    }
+
+    fun attachUiContext(chip: SelectedUiContextChip) {
+        val current = _uiState.value
+        if (!current.uiContextAvailable) return
+        pendingOperationId = null
+        val nextText = if (current.composerText.isBlank() && !chip.defaultPrompt.isNullOrBlank()) {
+            chip.defaultPrompt
+        } else {
+            current.composerText
+        }
+        _uiState.value = current.copy(
+            attachedUiContext = chip,
+            composerText = nextText,
+            errorMessage = null
+        )
+    }
+
+    fun clearUiContext() {
+        pendingOperationId = null
+        _uiState.value = _uiState.value.copy(attachedUiContext = null)
+    }
+
+    fun setWebSearchEnabled(enabled: Boolean) {
+        val current = _uiState.value
+        val next = enabled && current.webSearchAvailable
+        if (current.webSearchEnabled == next) return
+        pendingOperationId = null
+        current.activeConversationId?.takeIf { it.isNotBlank() }?.let { cid ->
+            webSearchByConversation[cid] = next
+        }
+        _uiState.value = current.copy(webSearchEnabled = next, errorMessage = null)
+    }
+
+    fun toggleWebSearch() {
+        setWebSearchEnabled(!_uiState.value.webSearchEnabled)
+    }
+
+    fun clearError() {
+        _uiState.value = _uiState.value.copy(errorMessage = null)
+    }
+
+    fun clearNotice() {
+        _uiState.value = _uiState.value.copy(noticeMessage = null)
+    }
+
+    fun startNewConversation(keepAttachments: Boolean = false) {
+        detachForegroundTracking()
+        pendingOperationId = null
+        pendingActionKey = null
+        pendingActionOperationId = null
+        pendingRetryTaskId = null
+        pendingRetryOperationId = null
+        lastSyncedReplyLength = 0
+        val current = _uiState.value
+        _uiState.value = current.copy(
+            activeConversationId = null,
+            isLoadingThread = false,
+            thread = null,
+            latestTask = null,
+            streamingReply = "",
+            liveContextWindow = null,
+            liveAuxContextWindow = null,
+            composerText = "",
+            attachedPapers = if (keepAttachments) current.attachedPapers else emptyList(),
+            attachedAnnotations = if (keepAttachments) current.attachedAnnotations else emptyList(),
+            attachedFiles = if (keepAttachments) current.attachedFiles else emptyList(),
+            visualIntent = null,
+            researchLayout = null,
+            webSearchEnabled = false,
+            attachedUiContext = null,
+            isSending = false,
+            isCancelling = false,
+            isRetrying = false,
+            liveSurfaces = emptyMap(),
+            errorMessage = null
+        )
+    }
+
+    fun openConversation(taskOrConversationId: String) {
+        detachForegroundTracking()
+        pendingOperationId = null
+        pendingActionKey = null
+        pendingActionOperationId = null
+        pendingRetryTaskId = null
+        pendingRetryOperationId = null
+        lastSyncedReplyLength = 0
+        scope.launch {
+            _uiState.value = _uiState.value.copy(isLoadingThread = true, liveSurfaces = emptyMap(), errorMessage = null)
+            runCatching {
+                val task = repo.getAgentTask(taskOrConversationId)
+                val thread = repo.getAgentConversation(task.id)
+                task to thread
+            }.onSuccess { (task, thread) ->
+                val latest = if (thread.latestTask.id == task.id) task else thread.latestTask
+                if (latest.id == backgroundWatchedTaskId) {
+                    backgroundWatcherJob?.cancel()
+                    backgroundWatcherJob = null
+                    backgroundWatchedTaskId = null
+                }
+                applyLoadedThread(latest, thread, restoreSelections = true)
+                startLiveTracking(latest)
+                refreshConversations()
+            }.onFailure { err ->
+                _uiState.value = _uiState.value.copy(
+                    isLoadingThread = false,
+                    errorMessage = repo.network.formatThrowable(err)
+                )
+            }
+        }
+    }
+
+    fun prepareFromPaper(paperId: String, title: String, totalPages: Int, currentPage: Int) {
+        val keepIntent = _uiState.value.visualIntent
+        startNewConversation(keepAttachments = false)
+        _uiState.value = _uiState.value.copy(
+            visualIntent = keepIntent,
+            attachedPapers = listOf(
+                SelectedPaperChip(
+                    paperId = paperId,
+                    title = title,
+                    totalPages = totalPages.coerceAtLeast(1),
+                    selectedPages = listOf(currentPage.coerceIn(1, totalPages.coerceAtLeast(1)))
+                )
+            )
+        )
+    }
+
+    fun prepareFromAnnotation(paperId: String, paperTitle: String, annotation: PaperAnnotationDto) {
+        val keepIntent = _uiState.value.visualIntent
+        startNewConversation(keepAttachments = false)
+        _uiState.value = _uiState.value.copy(
+            visualIntent = keepIntent,
+            attachedAnnotations = listOf(
+                SelectedAnnotationChip(
+                    annotationId = annotation.id,
+                    paperId = paperId,
+                    paperTitle = paperTitle,
+                    page = annotation.page,
+                    quote = annotation.quote,
+                    noteText = annotation.text,
+                    includeUnderstanding = annotation.text.isNotBlank()
+                )
+            )
+        )
+    }
+
+    fun prepareFromPaperQuote(
+        paperId: String,
+        title: String,
+        totalPages: Int,
+        currentPage: Int,
+        quote: String
+    ) {
+        val keepIntent = _uiState.value.visualIntent
+        startNewConversation(keepAttachments = false)
+        val clampedTotal = totalPages.coerceAtLeast(1)
+        val clampedPage = currentPage.coerceIn(1, clampedTotal)
+        _uiState.value = _uiState.value.copy(
+            visualIntent = keepIntent,
+            composerText = buildPaperQuotePrompt(clampedPage, quote),
+            attachedPapers = listOf(
+                SelectedPaperChip(
+                    paperId = paperId,
+                    title = title,
+                    totalPages = clampedTotal,
+                    selectedPages = listOf(clampedPage)
+                )
+            )
+        )
+    }
+
+    companion object {
+        fun buildPaperQuotePrompt(page: Int, quote: String): String {
+            val cleaned = quote.trim().take(1200)
+            return if (cleaned.isEmpty()) {
+                "请帮我解析第 $page 页的重点内容。"
+            } else {
+                "请结合第 $page 页内容，帮我解释下面这段原文：\n> $cleaned\n"
+            }
+        }
+    }
+
+    fun prepareFromSharedText(sharedText: String) {
+        val current = _uiState.value
+        val running = current.latestTask?.state == "running"
+        if (running) {
+            startNewConversation(keepAttachments = false)
+        }
+        val cleaned = sharedText.trim()
+        if (cleaned.isBlank()) return
+        val existing = _uiState.value.composerText
+        val merged = if (existing.isBlank()) cleaned else "$existing\n$cleaned"
+        pendingOperationId = null
+        _uiState.value = _uiState.value.copy(composerText = merged.take(2000), errorMessage = null)
+    }
+
+    fun togglePaperScope(paperId: String, singlePageFallback: Int? = null) {
+        pendingOperationId = null
+        val list = _uiState.value.attachedPapers.map { chip ->
+            if (chip.paperId != paperId) chip
+            else if (chip.selectedPages.isNotEmpty()) chip.copy(selectedPages = emptyList())
+            else if (singlePageFallback != null) chip.copy(selectedPages = listOf(singlePageFallback.coerceIn(1, chip.totalPages)))
+            else chip
+        }
+        _uiState.value = _uiState.value.copy(attachedPapers = list)
+    }
+
+    fun updatePaperPages(paperId: String, title: String, totalPages: Int, pages: List<Int>) {
+        pendingOperationId = null
+        val current = _uiState.value.attachedPapers.toMutableList()
+        val idx = current.indexOfFirst { it.paperId == paperId }
+        val chip = SelectedPaperChip(
+            paperId = paperId,
+            title = title,
+            totalPages = totalPages.coerceAtLeast(1),
+            selectedPages = pages
+        )
+        if (idx >= 0) {
+            current[idx] = chip
+        } else {
+            if (current.size >= 3) {
+                _uiState.value = _uiState.value.copy(errorMessage = "一次最多选择 3 篇论文。")
+                return
+            }
+            current.add(chip)
+        }
+        _uiState.value = _uiState.value.copy(attachedPapers = current, errorMessage = null)
+    }
+
+    fun removePaper(paperId: String) {
+        pendingOperationId = null
+        _uiState.value = _uiState.value.copy(
+            attachedPapers = _uiState.value.attachedPapers.filterNot { it.paperId == paperId }
+        )
+    }
+
+    fun toggleAnnotation(chip: SelectedAnnotationChip) {
+        pendingOperationId = null
+        val current = _uiState.value.attachedAnnotations.toMutableList()
+        val idx = current.indexOfFirst { it.annotationId == chip.annotationId }
+        if (idx >= 0) {
+            current.removeAt(idx)
+        } else {
+            if (current.size >= 20) {
+                _uiState.value = _uiState.value.copy(errorMessage = "一次最多选择 20 条批注。")
+                return
+            }
+            current.add(chip)
+        }
+        _uiState.value = _uiState.value.copy(attachedAnnotations = current, errorMessage = null)
+    }
+
+    fun updateAnnotationUnderstanding(annotationId: String, include: Boolean) {
+        pendingOperationId = null
+        _uiState.value = _uiState.value.copy(
+            attachedAnnotations = _uiState.value.attachedAnnotations.map {
+                if (it.annotationId == annotationId) it.copy(includeUnderstanding = include) else it
+            }
+        )
+    }
+
+    fun removeAnnotation(annotationId: String) {
+        pendingOperationId = null
+        _uiState.value = _uiState.value.copy(
+            attachedAnnotations = _uiState.value.attachedAnnotations.filterNot { it.annotationId == annotationId }
+        )
+    }
+
+    fun toggleAttachedFile(file: AgentFileDto) {
+        pendingOperationId = null
+        val current = _uiState.value.attachedFiles.toMutableList()
+        val idx = current.indexOfFirst { it.id == file.id }
+        if (idx >= 0) {
+            current.removeAt(idx)
+        } else {
+            if (current.size >= 8) {
+                _uiState.value = _uiState.value.copy(errorMessage = "一次最多选择 8 个附件。")
+                return
+            }
+            current.add(file)
+        }
+        _uiState.value = _uiState.value.copy(attachedFiles = current, errorMessage = null)
+    }
+
+    fun removeAttachedFile(fileId: String) {
+        pendingOperationId = null
+        _uiState.value = _uiState.value.copy(
+            attachedFiles = _uiState.value.attachedFiles.filterNot { it.id == fileId }
+        )
+    }
+
+    fun loadMyFiles() {
+        scope.launch {
+            _uiState.value = _uiState.value.copy(isLoadingMyFiles = true)
+            runCatching { repo.getAgentFiles() }
+                .onSuccess { res ->
+                    _uiState.value = _uiState.value.copy(
+                        myFiles = res.files,
+                        myFilesTotalBytes = res.totalBytes,
+                        isLoadingMyFiles = false
+                    )
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(
+                        isLoadingMyFiles = false,
+                        errorMessage = repo.network.formatThrowable(err)
+                    )
+                }
+        }
+    }
+
+    fun deleteMyFile(fileId: String) {
+        scope.launch {
+            runCatching { repo.deleteAgentFile(fileId) }
+                .onSuccess {
+                    _uiState.value = _uiState.value.copy(
+                        myFiles = _uiState.value.myFiles.filterNot { it.id == fileId },
+                        attachedFiles = _uiState.value.attachedFiles.filterNot { it.id == fileId },
+                        noticeMessage = "附件已删除"
+                    )
+                    loadMyFiles()
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(errorMessage = repo.network.formatThrowable(err))
+                }
+        }
+    }
+
+    fun uploadAndAttachUris(context: Context, uris: List<Uri>, startNewIfBusy: Boolean = false) {
+        if (uris.isEmpty()) return
+        scope.launch {
+            if (startNewIfBusy && _uiState.value.latestTask?.state == "running") {
+                startNewConversation(keepAttachments = false)
+            }
+            if (_uiState.value.attachedFiles.size + uris.size > 8) {
+                _uiState.value = _uiState.value.copy(errorMessage = "一次最多选择 8 个附件。")
+                return@launch
+            }
+            _uiState.value = _uiState.value.copy(isUploadingFile = true, errorMessage = null)
+            val uploaded = mutableListOf<AgentFileDto>()
+            try {
+                for (uri in uris) {
+                    val prepared = withContext(Dispatchers.IO) { copyUriToTemp(context, uri) }
+                    try {
+                        val fileDto = repo.uploadAgentFile(prepared.file, prepared.displayName, prepared.mimeType)
+                        uploaded.add(fileDto)
+                    } finally {
+                        prepared.file.delete()
+                    }
+                }
+                pendingOperationId = null
+                _uiState.value = _uiState.value.copy(
+                    isUploadingFile = false,
+                    attachedFiles = (_uiState.value.attachedFiles + uploaded).distinctBy { it.id }.take(8),
+                    noticeMessage = "已上传 ${uploaded.size} 个附件"
+                )
+                loadMyFiles()
+            } catch (t: Throwable) {
+                // Rollback partial uploads of this batch so user quota isn't wasted
+                uploaded.forEach { runCatching { repo.deleteAgentFile(it.id) } }
+                _uiState.value = _uiState.value.copy(
+                    isUploadingFile = false,
+                    errorMessage = repo.network.formatThrowable(t)
+                )
+            }
+        }
+    }
+
+    fun sendMessage() {
+        val current = _uiState.value
+        if (!current.aiEnabled) {
+            _uiState.value = current.copy(errorMessage = "当前账号尚未开启 AI 助手权限。")
+            return
+        }
+        if (current.isSending || current.latestTask?.state == "running" || current.isApplyingHistory) return
+        if (current.latestTask?.legacyDisabled == true) {
+            _uiState.value = current.copy(errorMessage = "旧版对话已关闭，请点击右上角开始新对话。")
+            return
+        }
+        val text = current.composerText.trim()
+        if (text.isEmpty()) {
+            _uiState.value = current.copy(errorMessage = "先输入一条消息。")
+            return
+        }
+        if (text.length > 2000) {
+            _uiState.value = current.copy(errorMessage = "单条消息不能超过 2000 字。")
+            return
+        }
+
+        val opId = pendingOperationId ?: UUID.randomUUID().toString().also { pendingOperationId = it }
+        val useWebSearch = current.webSearchAvailable && current.webSearchEnabled
+        val convId = current.thread?.conversationId
+        val activeUiContext = current.attachedUiContext?.payload?.takeIf {
+            current.uiContextAvailable && !convId.isNullOrBlank()
+        }
+        scope.launch {
+            _uiState.value = _uiState.value.copy(isSending = true, liveSurfaces = emptyMap(), errorMessage = null)
+            try {
+                val createdTask = repo.sendAgentMessage(
+                    instruction = text,
+                    operationId = opId,
+                    conversationId = convId,
+                    papers = current.attachedPapers.map { AgentPaperSelection(it.paperId, it.selectedPages) },
+                    annotations = current.attachedAnnotations.map {
+                        AgentAnnotationSelection(it.annotationId, it.includeUnderstanding)
+                    },
+                    fileIds = current.attachedFiles.map { it.id },
+                    draftRevision = current.thread?.draft?.revision,
+                    slideId = current.thread?.draft?.firstSlideId,
+                    visualIntent = current.visualIntent,
+                    researchLayout = if (current.visualIntent == null) current.researchLayout else null,
+                    webSearch = useWebSearch,
+                    uiContext = activeUiContext
+                )
+                pendingOperationId = null
+                lastSyncedReplyLength = 0
+                val thread = runCatching { repo.getAgentConversation(createdTask.id) }.getOrNull()
+                val resolvedConvId = thread?.conversationId
+                    ?: createdTask.conversationId.ifBlank { createdTask.id }
+                webSearchByConversation[resolvedConvId] = useWebSearch
+                if (thread != null) {
+                    applyLoadedThread(thread.latestTask, thread, restoreSelections = false)
+                } else {
+                    _uiState.value = _uiState.value.copy(
+                        activeConversationId = resolvedConvId,
+                        latestTask = createdTask,
+                        streamingReply = AgentOutputParser.replyText(createdTask.output),
+                        liveContextWindow = createdTask.contextWindow,
+                        liveAuxContextWindow = createdTask.auxiliaryContextWindow,
+                        runningTaskSummary = buildBanner(createdTask)
+                    )
+                }
+                _uiState.value = _uiState.value.copy(
+                    composerText = "",
+                    visualIntent = null,
+                    researchLayout = null,
+                    attachedUiContext = null,
+                    webSearchEnabled = useWebSearch,
+                    isSending = false
+                )
+                startLiveTracking(thread?.latestTask ?: createdTask)
+                refreshConversations()
+            } catch (t: Throwable) {
+                val apiErr = repo.network.parseApiError(t)
+                val uiContextCodes = setOf(
+                    "invalid_ui_context",
+                    "ui_context_source_not_found",
+                    "ui_context_stale",
+                    "ui_context_unavailable"
+                )
+                if (apiErr.httpStatus == 409 || apiErr.code in uiContextCodes) {
+                    pendingOperationId = null
+                    if (apiErr.httpStatus == 409 || apiErr.code == "ui_context_source_not_found") {
+                        _uiState.value.latestTask?.id?.let { tid ->
+                            runCatching { repo.getAgentConversation(tid) }.getOrNull()?.let { refreshed ->
+                                applyLoadedThread(refreshed.latestTask, refreshed, restoreSelections = false)
+                            }
+                        }
+                    }
+                }
+                val isWebSearchUnavailable =
+                    apiErr.httpStatus == 503 && apiErr.code == "web_search_unavailable"
+                if (isWebSearchUnavailable) {
+                    pendingOperationId = null
+                }
+                val message = when {
+                    apiErr.code in uiContextCodes ->
+                        "${apiErr.message}（已保留输入与选中项）"
+                    isWebSearchUnavailable && apiErr.message.contains("关闭") ->
+                        "${apiErr.message}（已保留输入）"
+                    isWebSearchUnavailable ->
+                        "${apiErr.message}（已保留输入，关闭「联网搜索」后可直接重发）"
+                    else -> "${apiErr.message}（已保留输入，可直接重发）"
+                }
+                _uiState.value = _uiState.value.copy(
+                    isSending = false,
+                    errorMessage = message
+                )
+            }
+        }
+    }
+
+    fun cancelCurrentTask() {
+        val tid = _uiState.value.latestTask?.id ?: return
+        if (_uiState.value.isCancelling) return
+        scope.launch {
+            _uiState.value = _uiState.value.copy(isCancelling = true, errorMessage = null)
+            runCatching {
+                val updated = repo.cancelAgentTask(tid)
+                val thread = runCatching { repo.getAgentConversation(tid) }.getOrNull()
+                updated to thread
+            }.onSuccess { (updated, thread) ->
+                if (thread != null) {
+                    applyLoadedThread(updated, thread, restoreSelections = false)
+                } else {
+                    _uiState.value = _uiState.value.copy(latestTask = updated)
+                }
+                _uiState.value = _uiState.value.copy(isCancelling = false)
+                refreshConversations()
+            }.onFailure { err ->
+                _uiState.value = _uiState.value.copy(
+                    isCancelling = false,
+                    errorMessage = repo.network.formatThrowable(err)
+                )
+            }
+        }
+    }
+
+    fun retryCurrentTask() {
+        val task = _uiState.value.latestTask ?: return
+        if (_uiState.value.isRetrying || task.state == "running") return
+        val opId = if (pendingRetryTaskId == task.id && pendingRetryOperationId != null) {
+            pendingRetryOperationId!!
+        } else {
+            UUID.randomUUID().toString().also {
+                pendingRetryTaskId = task.id
+                pendingRetryOperationId = it
+            }
+        }
+        scope.launch {
+            _uiState.value = _uiState.value.copy(isRetrying = true, liveSurfaces = emptyMap(), errorMessage = null)
+            runCatching {
+                val updated = repo.retryAgentTask(task.id, opId)
+                val thread = runCatching { repo.getAgentConversation(updated.id) }.getOrNull()
+                updated to thread
+            }.onSuccess { (updated, thread) ->
+                pendingRetryTaskId = null
+                pendingRetryOperationId = null
+                val resolved = thread?.latestTask ?: updated
+                if (thread != null) {
+                    applyLoadedThread(resolved, thread, restoreSelections = false)
+                } else {
+                    _uiState.value = _uiState.value.copy(latestTask = resolved)
+                }
+                _uiState.value = _uiState.value.copy(isRetrying = false)
+                startLiveTracking(resolved)
+                refreshConversations()
+            }.onFailure { err ->
+                _uiState.value = _uiState.value.copy(
+                    isRetrying = false,
+                    errorMessage = repo.network.formatThrowable(err)
+                )
+            }
+        }
+    }
+
+    fun undoOrRedoDraft(direction: String) {
+        val current = _uiState.value
+        val draft = current.thread?.draft ?: return
+        val tid = current.latestTask?.id ?: return
+        if (current.isApplyingHistory || current.latestTask.state == "running") return
+        scope.launch {
+            _uiState.value = _uiState.value.copy(isApplyingHistory = true, errorMessage = null)
+            runCatching {
+                repo.applyDraftHistory(
+                    draftId = draft.draftId,
+                    direction = direction,
+                    revision = draft.revision,
+                    operationId = UUID.randomUUID().toString()
+                )
+                repo.getAgentConversation(tid)
+            }.onSuccess { updatedThread ->
+                applyLoadedThread(updatedThread.latestTask, updatedThread, restoreSelections = false)
+                _uiState.value = _uiState.value.copy(
+                    isApplyingHistory = false,
+                    noticeMessage = if (direction == "undo") "已撤销最近一次 AI 修改" else "已重做修改"
+                )
+            }.onFailure { err ->
+                _uiState.value = _uiState.value.copy(
+                    isApplyingHistory = false,
+                    errorMessage = repo.network.formatThrowable(err)
+                )
+            }
+        }
+    }
+
+    fun deleteConversation(conversationId: String) {
+        if (_uiState.value.deletingConversationId != null) return
+        scope.launch {
+            _uiState.value = _uiState.value.copy(deletingConversationId = conversationId, errorMessage = null)
+            runCatching { repo.deleteAgentConversation(conversationId) }
+                .onSuccess {
+                    if (_uiState.value.activeConversationId == conversationId) {
+                        startNewConversation(keepAttachments = false)
+                    }
+                    val nextBanner = _uiState.value.runningTaskSummary?.takeUnless {
+                        it.conversationId == conversationId || it.taskId == conversationId
+                    }
+                    _uiState.value = _uiState.value.copy(
+                        deletingConversationId = null,
+                        runningTaskSummary = nextBanner,
+                        noticeMessage = "对话已删除"
+                    )
+                    refreshConversations()
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(
+                        deletingConversationId = null,
+                        errorMessage = repo.network.formatThrowable(err)
+                    )
+                }
+        }
+    }
+
+    suspend fun loadTurnTaskDetail(taskId: String): AgentTaskDto = repo.getAgentTask(taskId)
+
+    suspend fun requestInstantDraftPreview(draftId: String): Pair<String, String> {
+        _uiState.value = _uiState.value.copy(isPreparingPreview = true, errorMessage = null)
+        return try {
+            val res = repo.createDraftPreview(draftId)
+            val origin = repo.currentOrigin()
+            val fullUrl = if (res.url.startsWith("http://") || res.url.startsWith("https://")) {
+                res.url
+            } else {
+                origin + res.url
+            }
+            val title = _uiState.value.thread?.title?.takeIf { it.isNotBlank() } ?: "演示草稿预览"
+            _uiState.value = _uiState.value.copy(isPreparingPreview = false)
+            title to fullUrl
+        } catch (t: Throwable) {
+            _uiState.value = _uiState.value.copy(
+                isPreparingPreview = false,
+                errorMessage = repo.network.formatThrowable(t)
+            )
+            throw t
+        }
+    }
+
+    suspend fun requestPdfDraftPreview(draftId: String): Pair<String, File> {
+        _uiState.value = _uiState.value.copy(isPreparingPreview = true, errorMessage = null)
+        return try {
+            val file = repo.exportDeckToPdf(isDraft = true, targetId = draftId)
+            val title = _uiState.value.thread?.title?.takeIf { it.isNotBlank() } ?: "演示 PDF"
+            _uiState.value = _uiState.value.copy(isPreparingPreview = false)
+            title to file
+        } catch (t: Throwable) {
+            _uiState.value = _uiState.value.copy(
+                isPreparingPreview = false,
+                errorMessage = repo.network.formatThrowable(t)
+            )
+            throw t
+        }
+    }
+
+    suspend fun downloadArtifactToCache(file: AgentFileDto, keyHint: String = ""): File {
+        val url = if (file.url.isNotBlank()) file.url else "/api/agent/files/${file.id}"
+        return repo.downloadAgentArtifact(url, file.name, keyHint.ifBlank { file.id })
+    }
+
+    suspend fun downloadCsvMeanResult(taskId: String): File {
+        return repo.downloadAgentArtifact("/api/agent/tasks/$taskId/mean.csv", "mean-result.csv", taskId)
+    }
+
+    fun handleSurfaceAction(action: AgentSurfaceAction) {
+        when (action.actionName) {
+            "send_prompt" -> {
+                val prompt = action.context["prompt"]?.trim().orEmpty()
+                val current = _uiState.value
+                if (prompt.isEmpty() || current.latestTask?.state != "answered" ||
+                    current.isSending || current.isApplyingHistory || !current.aiEnabled) return
+                if (current.composerText.isNotBlank() || pendingOperationId != null) {
+                    _uiState.value = current.copy(noticeMessage = "请先发送或清空正在编辑的消息。")
+                    return
+                }
+                updateComposerText(prompt)
+                sendMessage()
+            }
+            "user_action" -> submitSurfaceUserAction(action)
+            else -> {
+                val label = action.context["label"]?.takeIf { it.isNotBlank() } ?: action.actionName
+                _uiState.value = _uiState.value.copy(noticeMessage = "已记录交互动作：$label")
+            }
+        }
+    }
+
+    private fun submitSurfaceUserAction(action: AgentSurfaceAction) {
+        val current = _uiState.value
+        val sourceTask = current.latestTask ?: return
+        val actionType = action.actionType?.takeIf { it.isNotBlank() } ?: return
+        val values = action.values ?: return
+        if (!current.aiEnabled) {
+            _uiState.value = current.copy(errorMessage = "当前账号尚未开启 AI 助手权限。")
+            return
+        }
+        if (current.isSending || sourceTask.state != "answered" || current.isApplyingHistory) return
+        if (sourceTask.legacyDisabled) {
+            _uiState.value = current.copy(errorMessage = "旧版对话已关闭，请点击右上角开始新对话。")
+            return
+        }
+        val conversationId = current.thread?.conversationId ?: sourceTask.conversationId.takeIf { it.isNotBlank() } ?: return
+
+        val actionKey = "${sourceTask.id}|${action.surfaceId}|${action.componentId}|$actionType|$values"
+        val opId = if (pendingActionKey == actionKey && pendingActionOperationId != null) {
+            pendingActionOperationId!!
+        } else {
+            UUID.randomUUID().toString().also {
+                pendingActionKey = actionKey
+                pendingActionOperationId = it
+            }
+        }
+
+        val payload = AgentUserActionPayload(
+            surfaceId = action.surfaceId,
+            sourceTaskId = sourceTask.id,
+            componentId = action.componentId,
+            action = actionType,
+            values = values
+        )
+
+        scope.launch {
+            _uiState.value = _uiState.value.copy(isSending = true, errorMessage = null)
+            try {
+                val createdTask = repo.sendAgentMessage(
+                    instruction = action.previewInstruction.orEmpty(),
+                    operationId = opId,
+                    conversationId = conversationId,
+                    draftRevision = current.thread?.draft?.revision,
+                    slideId = null,
+                    userAction = payload
+                )
+                pendingActionKey = null
+                pendingActionOperationId = null
+                lastSyncedReplyLength = 0
+                _uiState.value = _uiState.value.copy(liveSurfaces = emptyMap())
+                val thread = runCatching { repo.getAgentConversation(createdTask.id) }.getOrNull()
+                if (thread != null) {
+                    applyLoadedThread(thread.latestTask, thread, restoreSelections = false)
+                } else {
+                    _uiState.value = _uiState.value.copy(
+                        activeConversationId = createdTask.conversationId.ifBlank { createdTask.id },
+                        latestTask = createdTask,
+                        streamingReply = AgentOutputParser.replyText(createdTask.output),
+                        liveContextWindow = createdTask.contextWindow,
+                        liveAuxContextWindow = createdTask.auxiliaryContextWindow,
+                        runningTaskSummary = buildBanner(createdTask)
+                    )
+                }
+                _uiState.value = _uiState.value.copy(isSending = false)
+                startLiveTracking(thread?.latestTask ?: createdTask)
+                refreshConversations()
+            } catch (t: Throwable) {
+                val apiErr = repo.network.parseApiError(t)
+                val shouldClearActionOp = apiErr.httpStatus == 404 ||
+                    apiErr.httpStatus == 409 ||
+                    apiErr.httpStatus == 422 ||
+                    apiErr.code in setOf(
+                        "invalid_user_action",
+                        "action_source_not_found",
+                        "action_stale",
+                        "action_already_submitted",
+                        "operation_conflict",
+                        "action_unavailable"
+                    )
+                if (shouldClearActionOp) {
+                    pendingActionKey = null
+                    pendingActionOperationId = null
+                }
+                val shouldRefreshThread = apiErr.httpStatus == 404 ||
+                    apiErr.httpStatus == 409 ||
+                    apiErr.code in setOf(
+                        "action_source_not_found",
+                        "action_stale",
+                        "action_already_submitted",
+                        "operation_conflict"
+                    )
+                if (shouldRefreshThread) {
+                    runCatching { repo.getAgentConversation(sourceTask.id) }.getOrNull()?.let { refreshed ->
+                        applyLoadedThread(refreshed.latestTask, refreshed, restoreSelections = false)
+                    }
+                }
+                _uiState.value = _uiState.value.copy(
+                    isSending = false,
+                    errorMessage = apiErr.message
+                )
+            }
+        }
+    }
+
+    fun clearOnLogout() {
+        closeForegroundHandles()
+        backgroundWatcherJob?.cancel()
+        backgroundWatcherJob = null
+        backgroundWatchedTaskId = null
+        isAgentScreenVisible = false
+        lastNotifiedBannerKey = null
+        bootstrapped = false
+        pendingOperationId = null
+        pendingActionKey = null
+        pendingActionOperationId = null
+        pendingRetryTaskId = null
+        pendingRetryOperationId = null
+        lastSyncedReplyLength = 0
+        webSearchByConversation.clear()
+        _uiState.value = AgentUiState()
+    }
+
+    private fun closeForegroundHandles() {
+        activeStream?.cancel()
+        activeStream = null
+        trackingJob?.cancel()
+        trackingJob = null
+        resumeSyncJob?.cancel()
+        resumeSyncJob = null
+    }
+
+    private fun detachForegroundTracking() {
+        val currentRunning = _uiState.value.latestTask
+        closeForegroundHandles()
+        if (currentRunning != null && currentRunning.state == "running") {
+            startBackgroundWatcher(
+                AgentConversationSummary(
+                    conversationId = currentRunning.conversationId.ifBlank { currentRunning.id },
+                    id = currentRunning.id,
+                    kind = currentRunning.kind,
+                    state = currentRunning.state,
+                    updated = currentRunning.updated,
+                    title = currentRunning.title.ifBlank { currentRunning.instruction.take(36) }
+                )
+            )
+        }
+    }
+
+    private fun startBackgroundWatcher(summary: AgentConversationSummary) {
+        backgroundWatcherJob?.cancel()
+        backgroundWatchedTaskId = summary.id
+        backgroundWatcherJob = scope.launch {
+            _uiState.value = _uiState.value.copy(
+                runningTaskSummary = RunningAgentBanner(
+                    conversationId = summary.conversationId,
+                    taskId = summary.id,
+                    title = summary.title.ifBlank { "AI 任务进行中" },
+                    stageLabel = "正在处理",
+                    startedAtMs = System.currentTimeMillis(),
+                    serverElapsedSec = 0
+                )
+            )
+            while (isActive) {
+                delay(2200L)
+                val task = runCatching { repo.getAgentTask(summary.id) }.getOrNull() ?: continue
+                if (task.state == "running") {
+                    _uiState.value = _uiState.value.copy(
+                        runningTaskSummary = buildBanner(task)
+                    )
+                } else {
+                    backgroundWatchedTaskId = null
+                    val current = _uiState.value
+                    val nextBanner = AgentBannerReducer.resolveBannerOnTaskUpdate(
+                        currentBanner = current.runningTaskSummary,
+                        task = task,
+                        isAgentScreenVisible = isAgentScreenVisible,
+                        activeConversationId = current.activeConversationId,
+                        hasBackgroundWatcher = false
+                    )
+                    publishState(current.copy(runningTaskSummary = nextBanner))
+                    refreshConversations()
+                    break
+                }
+            }
+        }
+    }
+
+    private fun startLiveTracking(task: AgentTaskDto) {
+        closeForegroundHandles()
+        if (task.state != "running") {
+            val current = _uiState.value
+            val nextBanner = AgentBannerReducer.resolveBannerOnTaskUpdate(
+                currentBanner = current.runningTaskSummary,
+                task = task,
+                isAgentScreenVisible = isAgentScreenVisible,
+                activeConversationId = current.activeConversationId,
+                hasBackgroundWatcher = backgroundWatchedTaskId != null
+            )
+            publishState(current.copy(runningTaskSummary = nextBanner))
+            return
+        }
+        _uiState.value = _uiState.value.copy(runningTaskSummary = buildBanner(task))
+        if (task.kind == "chat" && task.messageEntry) {
+            openSseForTask(task.id, task.streamAfter)
+        } else {
+            startPollingForTask(task)
+        }
+    }
+
+    private fun openSseForTask(taskId: String, after: Int) {
+        activeStream?.cancel()
+        activeStream = repo.openAgentStream(
+            taskId = taskId,
+            after = after,
+            onEvent = { ev ->
+                scope.launch {
+                    if (_uiState.value.latestTask?.id != taskId) return@launch
+                    when (ev) {
+                        is AgentSseEvent.Reset -> {
+                            lastSyncedReplyLength = 0
+                            _uiState.value = _uiState.value.copy(streamingReply = "")
+                        }
+                        is AgentSseEvent.Delta -> {
+                            val nextReply = _uiState.value.streamingReply + ev.text
+                            lastSyncedReplyLength = nextReply.length
+                            _uiState.value = _uiState.value.copy(streamingReply = nextReply)
+                        }
+                        is AgentSseEvent.Context -> {
+                            _uiState.value = _uiState.value.copy(
+                                liveContextWindow = ev.contextWindow ?: _uiState.value.liveContextWindow,
+                                liveAuxContextWindow = ev.auxiliaryContextWindow ?: _uiState.value.liveAuxContextWindow
+                            )
+                        }
+                        is AgentSseEvent.ToolResult -> {
+                            syncSingleTask(taskId)
+                        }
+                        is AgentSseEvent.Status -> {
+                            if (ev.action == "general") {
+                                syncSingleTask(taskId)
+                            } else if (ev.action == "generate" || ev.action == "modify") {
+                                activeStream?.cancel()
+                                activeStream = null
+                                syncSingleTask(taskId, restartTracking = true)
+                            }
+                        }
+                        is AgentSseEvent.Done -> Unit
+                        is AgentSseEvent.SurfaceUpdate -> {
+                            val updated = _uiState.value.liveSurfaces.toMutableMap()
+                            val prevId = updated[ev.surfaceId]?.get("id")?.jsonPrimitive?.intOrNull ?: -1
+                            if (ev.id >= prevId) {
+                                updated[ev.surfaceId] = ev.payload
+                                _uiState.value = _uiState.value.copy(liveSurfaces = updated)
+                            }
+                        }
+                        is AgentSseEvent.Complete -> {
+                            activeStream?.cancel()
+                            activeStream = null
+                            syncSingleTask(taskId, forceReplyFromServer = true)
+                            refreshConversations()
+                        }
+                    }
+                }
+            },
+            onFailure = { _ ->
+                scope.launch {
+                    if (activeStream == null ||
+                        _uiState.value.latestTask?.id != taskId ||
+                        _uiState.value.latestTask?.state != "running"
+                    ) {
+                        return@launch
+                    }
+                    activeStream = null
+                    delay(1800L)
+                    if (_uiState.value.latestTask?.id != taskId) return@launch
+                    syncSingleTask(taskId, restartTracking = true)
+                }
+            },
+            onClosed = {
+                scope.launch {
+                    if (_uiState.value.latestTask?.id != taskId) return@launch
+                    activeStream = null
+                    if (_uiState.value.latestTask?.state == "running") {
+                        syncSingleTask(taskId, restartTracking = true)
+                    }
+                }
+            }
+        )
+    }
+
+    private suspend fun syncSingleTask(
+        taskId: String,
+        restartTracking: Boolean = false,
+        forceReplyFromServer: Boolean = false
+    ) {
+        val fetched = runCatching {
+            val t = repo.getAgentTask(taskId)
+            val thread = repo.getAgentConversation(taskId)
+            t to thread
+        }.getOrNull() ?: return
+
+        if (_uiState.value.latestTask?.id != taskId) return
+        val resolved = fetched.second.latestTask.takeIf { it.id == fetched.first.id } ?: fetched.first
+        applyLoadedThread(
+            task = resolved,
+            thread = fetched.second,
+            restoreSelections = false,
+            forceReplyFromServer = forceReplyFromServer || restartTracking || resolved.state != "running"
+        )
+        if (restartTracking) {
+            startLiveTracking(resolved)
+        }
+    }
+
+    private fun startPollingForTask(initialTask: AgentTaskDto) {
+        trackingJob?.cancel()
+        val taskId = initialTask.id
+        trackingJob = scope.launch {
+            var currentTask = initialTask
+            while (isActive && currentTask.state == "running") {
+                delay(1800L)
+                if (_uiState.value.latestTask?.id != taskId) return@launch
+                val nextTask = runCatching { repo.getAgentTask(taskId) }.getOrNull() ?: continue
+                if (_uiState.value.latestTask?.id != taskId) return@launch
+                val changed = nextTask.updated != currentTask.updated ||
+                    nextTask.stage != currentTask.stage ||
+                    nextTask.state != currentTask.state ||
+                    nextTask.activity?.sequence != currentTask.activity?.sequence ||
+                    nextTask.activity?.attempt != currentTask.activity?.attempt ||
+                    nextTask.activity?.waitingLong != currentTask.activity?.waitingLong
+                if (changed) {
+                    val thread = runCatching { repo.getAgentConversation(taskId) }.getOrNull()
+                    val resolved = thread?.latestTask ?: nextTask
+                    if (thread != null) {
+                        applyLoadedThread(resolved, thread, restoreSelections = false, forceReplyFromServer = resolved.state != "running")
+                    } else {
+                        val current = _uiState.value
+                        val nextBanner = AgentBannerReducer.resolveBannerOnTaskUpdate(
+                            currentBanner = current.runningTaskSummary,
+                            task = resolved,
+                            isAgentScreenVisible = isAgentScreenVisible,
+                            activeConversationId = current.activeConversationId,
+                            hasBackgroundWatcher = backgroundWatchedTaskId != null
+                        )
+                        publishState(
+                            current.copy(
+                                latestTask = resolved,
+                                runningTaskSummary = nextBanner
+                            )
+                        )
+                    }
+                    currentTask = resolved
+                } else {
+                    _uiState.value = _uiState.value.copy(
+                        latestTask = nextTask,
+                        runningTaskSummary = buildBanner(nextTask)
+                    )
+                }
+                if (currentTask.state != "running") {
+                    refreshConversations()
+                    break
+                }
+            }
+        }
+    }
+
+    private fun applyLoadedThread(
+        task: AgentTaskDto,
+        thread: AgentConversationDetailResponse,
+        restoreSelections: Boolean,
+        forceReplyFromServer: Boolean = false
+    ) {
+        val current = _uiState.value
+        val serverReply = AgentOutputParser.replyText(task.output)
+        val mergedReply = if (!forceReplyFromServer && task.state == "running" && current.latestTask?.id == task.id && current.streamingReply.length > serverReply.length) {
+            current.streamingReply
+        } else {
+            lastSyncedReplyLength = serverReply.length
+            serverReply
+        }
+
+        val ctxPrimary = listOfNotNull(task.contextWindow, thread.contextWindow).firstOrNull { it.isValid && it.scope == "conversation" }
+            ?: current.liveContextWindow
+        val ctxAux = listOfNotNull(task.auxiliaryContextWindow, thread.auxiliaryContextWindow).firstOrNull { it.isValid }
+            ?: current.liveAuxContextWindow
+
+        var papers = current.attachedPapers
+        var annotations = current.attachedAnnotations
+        var files = current.attachedFiles
+
+        if (restoreSelections) {
+            val selection = thread.materialSelection ?: task.materialSelection
+            val taskPaperMap = task.papers.associateBy { it.id }
+            val taskAnnMap = task.materials.filter { it.annotationId != null }.associateBy { it.annotationId!! }
+            papers = selection?.papers.orEmpty().map { sel ->
+                val info = taskPaperMap[sel.id]
+                SelectedPaperChip(
+                    paperId = sel.id,
+                    title = info?.title?.ifBlank { "已选论文" } ?: "已选论文",
+                    totalPages = (info?.pages?.maxOrNull() ?: sel.pages.maxOrNull() ?: 1).coerceAtLeast(1),
+                    selectedPages = sel.pages
+                )
+            }
+            annotations = selection?.annotations.orEmpty().map { sel ->
+                val info = taskAnnMap[sel.id]
+                SelectedAnnotationChip(
+                    annotationId = sel.id,
+                    paperId = info?.paperId.orEmpty(),
+                    paperTitle = info?.title ?: "论文批注",
+                    page = info?.page ?: 1,
+                    quote = "",
+                    noteText = "",
+                    includeUnderstanding = sel.includeUnderstanding
+                )
+            }
+            files = task.inputFiles
+        }
+
+        val nextBanner = AgentBannerReducer.resolveBannerOnTaskUpdate(
+            currentBanner = current.runningTaskSummary,
+            task = task,
+            isAgentScreenVisible = isAgentScreenVisible,
+            activeConversationId = thread.conversationId,
+            hasBackgroundWatcher = backgroundWatchedTaskId != null
+        )
+
+        val restoredWebSearch = if (restoreSelections) {
+            if (current.webSearchAvailable) webSearchByConversation[thread.conversationId] ?: false else false
+        } else {
+            current.webSearchEnabled
+        }
+
+        publishState(
+            current.copy(
+                activeConversationId = thread.conversationId,
+                isLoadingThread = false,
+                thread = thread,
+                latestTask = task,
+                streamingReply = mergedReply,
+                liveContextWindow = ctxPrimary,
+                liveAuxContextWindow = ctxAux,
+                attachedPapers = papers,
+                attachedAnnotations = annotations,
+                attachedFiles = files,
+                webSearchEnabled = restoredWebSearch,
+                attachedUiContext = if (restoreSelections) null else current.attachedUiContext,
+                runningTaskSummary = nextBanner
+            )
+        )
+    }
+
+    private fun publishState(nextState: AgentUiState) {
+        val prevBanner = _uiState.value.runningTaskSummary
+        _uiState.value = nextState
+        val nextBanner = nextState.runningTaskSummary
+        if (nextBanner != null &&
+            (nextBanner.isCompleted || nextBanner.isFailed) &&
+            prevBanner?.taskId == nextBanner.taskId &&
+            prevBanner.isRunning
+        ) {
+            val key = "${nextBanner.taskId}:${nextBanner.status}"
+            if (lastNotifiedBannerKey != key) {
+                lastNotifiedBannerKey = key
+                onBackgroundTaskFinished(nextBanner)
+            }
+        }
+    }
+
+    private fun buildBanner(task: AgentTaskDto): RunningAgentBanner? =
+        AgentBannerReducer.buildBanner(task, previous = _uiState.value.runningTaskSummary)
+
+    private data class CopiedUriFile(val file: File, val displayName: String, val mimeType: String?)
+
+    private fun copyUriToTemp(context: Context, uri: Uri): CopiedUriFile {
+        val cr = context.contentResolver
+        val mime = cr.getType(uri)
+        var name = ""
+        cr.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) name = cursor.getString(idx).orEmpty()
+            }
+        }
+        if (name.isBlank()) {
+            val extFromMime = mime?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
+            name = if (!extFromMime.isNullOrBlank()) "shared_${System.currentTimeMillis()}.$extFromMime"
+            else "file_${System.currentTimeMillis()}"
+        } else if (!name.contains('.') && !mime.isNullOrBlank()) {
+            val extFromMime = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
+            if (!extFromMime.isNullOrBlank()) name = "$name.$extFromMime"
+        }
+
+        val dir = File(context.cacheDir, "agent_uploads").apply { mkdirs() }
+        val out = File(dir, "upload_${System.currentTimeMillis()}_${name.replace("/", "_")}")
+        var total = 0L
+        cr.openInputStream(uri)?.use { input ->
+            out.outputStream().use { output ->
+                val buf = ByteArray(16 * 1024)
+                while (true) {
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    total += read
+                    if (total > ZhixuNetworkClient.AGENT_MAX_FILE_BYTES) {
+                        out.delete()
+                        throw IllegalArgumentException("单个附件大小不能超过 10 MB。")
+                    }
+                    output.write(buf, 0, read)
+                }
+            }
+        } ?: throw IllegalStateException("无法读取所选文件。")
+        return CopiedUriFile(out, name, mime)
+    }
+}

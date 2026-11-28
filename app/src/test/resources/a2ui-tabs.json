@@ -1,0 +1,30 @@
+{
+  "id": 12,
+  "type": "createSurface",
+  "surfaceId": "fixture_research_tabs",
+  "catalogId": "zhixu.paper.v4",
+  "components": [
+    {
+      "id": "content",
+      "type": "Tabs",
+      "title": "模型比较",
+      "initialItemId": "model_a",
+      "items": [
+        {
+          "id": "model_a",
+          "label": "模型 A",
+          "body": "处理对象为 **向量**。使用 $x^2$ 表示平方。",
+          "points": [
+            "先查看假设范围"
+          ]
+        },
+        {
+          "id": "model_b",
+          "label": "模型 B",
+          "body": "处理对象为矩阵。"
+        }
+      ]
+    }
+  ],
+  "dataModel": {}
+}

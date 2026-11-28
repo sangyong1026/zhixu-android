@@ -1,0 +1,77 @@
+{
+  "id": 12,
+  "type": "createSurface",
+  "surfaceId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_clarify",
+  "catalogId": "zhixu.paper.v2",
+  "components": [
+    {
+      "id": "question",
+      "type": "Text",
+      "variant": "title",
+      "text": "这次汇报怎么组织？"
+    },
+    {
+      "id": "dimensions",
+      "type": "CheckboxGroup",
+      "name": "dimensions",
+      "label": "重点内容",
+      "options": [
+        {
+          "value": "methods",
+          "label": "方法对比",
+          "description": "并列比较核心方法与假设。"
+        },
+        {
+          "value": "ablation",
+          "label": "消融实验"
+        },
+        {
+          "value": "limitations",
+          "label": "适用边界"
+        }
+      ],
+      "minSelect": 1,
+      "maxSelect": 2
+    },
+    {
+      "id": "structure",
+      "type": "RadioGroup",
+      "name": "structure",
+      "label": "汇报结构",
+      "options": [
+        {
+          "value": "by_method",
+          "label": "按方法组织"
+        },
+        {
+          "value": "by_paper",
+          "label": "按论文组织"
+        }
+      ],
+      "defaultValue": "by_method"
+    },
+    {
+      "id": "note",
+      "type": "TextInput",
+      "name": "note",
+      "label": "补充要求",
+      "placeholder": "例如：控制在 10 页内",
+      "maxLength": 200,
+      "required": false
+    },
+    {
+      "id": "submit_btn",
+      "type": "Button",
+      "label": "提交选择",
+      "action": "user_action",
+      "actionType": "clarify.submit",
+      "primary": true,
+      "collectFields": [
+        "dimensions",
+        "structure",
+        "note"
+      ]
+    }
+  ],
+  "dataModel": {}
+}

@@ -1,0 +1,35 @@
+{
+  "id": 12,
+  "type": "createSurface",
+  "surfaceId": "demo_task_clarify",
+  "catalogId": "zhixu.paper.v1",
+  "components": [
+    {
+      "id": "question",
+      "type": "Text",
+      "text": "这份汇报怎么组织？",
+      "variant": "title"
+    },
+    {
+      "id": "options",
+      "type": "Row",
+      "children": [
+        {
+          "id": "option_1",
+          "type": "Button",
+          "label": "逐篇比较",
+          "action": "send_prompt",
+          "prompt": "按论文逐篇比较，保留原始出处。"
+        },
+        {
+          "id": "option_2",
+          "type": "Button",
+          "label": "按方法比较",
+          "action": "send_prompt",
+          "prompt": "按方法横向比较，保留原始出处。"
+        }
+      ]
+    }
+  ],
+  "dataModel": {}
+}

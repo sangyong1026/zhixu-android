@@ -1,0 +1,51 @@
+{
+  "id": 17,
+  "type": "createSurface",
+  "surfaceId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb_summary",
+  "catalogId": "zhixu.paper.v2",
+  "components": [
+    {
+      "id": "summary",
+      "type": "Text",
+      "variant": "title",
+      "text": "分析成果"
+    },
+    {
+      "id": "metric_1",
+      "type": "Metric",
+      "label": "Treatment 平均分",
+      "value": "95分"
+    },
+    {
+      "id": "chart_1",
+      "type": "Chart",
+      "chartType": "bar",
+      "title": "各组 score 均值对比",
+      "xLabels": [
+        "Control",
+        "Treatment"
+      ],
+      "series": [
+        {
+          "name": "score 均值",
+          "values": [
+            75,
+            95
+          ],
+          "tone": "accent"
+        },
+        {
+          "name": "baseline",
+          "values": [
+            70,
+            88
+          ],
+          "tone": "green"
+        }
+      ],
+      "unit": "分",
+      "showValues": true
+    }
+  ],
+  "dataModel": {}
+}

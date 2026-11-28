@@ -1,0 +1,2877 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>知序 Android 客户端 · 第一轮视觉与交互设计稿</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    .zx-phone {
+      --zx-paper: #FDFBF7;
+      --zx-panel: #F5F2EB;
+      --zx-canvas: #ECE8DF;
+      --zx-sheet: #FFFFFF;
+      --zx-ink: #1F1C18;
+      --zx-muted: #6E675C;
+      --zx-line: #E4DFD4;
+      --zx-btn-line: #D8D1C4;
+      --zx-red: #992B1D;
+      --zx-wash: #F9ECE8;
+      --zx-wash-line: #E5BFB6;
+      --zx-green: #2E6F4E;
+      --zx-green-wash: #EBF4EE;
+      --zx-amber: #8D4A10;
+      --zx-amber-wash: #FBF1E6;
+      --zx-hl-yellow: rgba(246, 220, 115, 0.50);
+      --zx-hl-blue: rgba(168, 204, 245, 0.48);
+      --zx-hl-rose: rgba(242, 180, 188, 0.52);
+      --zx-scale: 1;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+      color: var(--zx-ink);
+      background: var(--zx-paper);
+      font-size: calc(14px * var(--zx-scale));
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .font-scale-13 .zx-phone {
+      --zx-scale: 1.26;
+    }
+
+    .phone-chassis {
+      background: #1B1917;
+      border-radius: 38px;
+      padding: 10px;
+      box-shadow: 0 22px 48px rgba(18, 15, 12, 0.22), 0 0 0 1px rgba(255, 255, 255, 0.08) inset;
+      transition: width 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+      flex-shrink: 0;
+    }
+
+    .phone-chassis.w-390 { width: 390px; }
+    .phone-chassis.w-360 { width: 360px; }
+
+    .phone-screen {
+      position: relative;
+      height: 772px;
+      border-radius: 28px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      background: var(--zx-paper);
+      color: var(--zx-ink);
+    }
+
+    .phone-screen.compact-preview {
+      height: 696px;
+    }
+
+    .status-bar {
+      height: 28px;
+      flex: none;
+      padding: 0 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      color: var(--zx-ink);
+      background: inherit;
+    }
+
+    .gesture-bar {
+      height: 18px;
+      flex: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--zx-panel);
+    }
+    .gesture-bar.paper-bg {
+      background: var(--zx-paper);
+    }
+    .gesture-pill {
+      width: 108px;
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(31, 28, 24, 0.22);
+    }
+
+    /* >= 48dp Touch Target Wrapper around Lightweight Visual Chrome */
+    .touch-48 {
+      position: relative;
+      min-width: 48px;
+      min-height: 48px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: transparent;
+      border: 0;
+      padding: 0;
+      margin: 0;
+      cursor: pointer;
+      color: inherit;
+      font: inherit;
+      text-align: left;
+      flex-shrink: 0;
+    }
+    .touch-48.full-w {
+      width: 100%;
+      justify-content: space-between;
+    }
+    .touch-48:disabled {
+      cursor: not-allowed;
+      opacity: 0.48;
+    }
+
+    .show-touch-audit .touch-48::after {
+      content: "";
+      position: absolute;
+      inset: 1px;
+      border: 1.5px dashed rgba(153, 43, 29, 0.65);
+      background: rgba(153, 43, 29, 0.08);
+      border-radius: 10px;
+      pointer-events: none;
+      z-index: 40;
+    }
+
+    .light-btn-chrome {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      height: 36px;
+      padding: 0 12px;
+      border-radius: 9px;
+      border: 1px solid var(--zx-btn-line);
+      background: var(--zx-sheet);
+      color: var(--zx-ink);
+      font-size: calc(12.5px * var(--zx-scale));
+      font-weight: 600;
+      white-space: nowrap;
+      transition: background 140ms ease, border-color 140ms ease, transform 80ms ease;
+    }
+    .touch-48:hover:not(:disabled) .light-btn-chrome {
+      background: #F4EFE6;
+    }
+    .touch-48:active:not(:disabled) .light-btn-chrome {
+      transform: scale(0.98);
+    }
+
+    .light-btn-chrome.soft {
+      background: var(--zx-panel);
+      border-color: var(--zx-line);
+      color: var(--zx-ink);
+    }
+
+    .light-btn-chrome.icon-only {
+      width: 38px;
+      height: 38px;
+      padding: 0;
+      border-color: transparent;
+      background: transparent;
+      color: var(--zx-ink);
+    }
+    .touch-48:hover:not(:disabled) .light-btn-chrome.icon-only {
+      background: rgba(31, 28, 24, 0.06);
+    }
+
+    .primary-red-chrome {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 40px;
+      padding: 7px 16px;
+      border-radius: 10px;
+      background: var(--zx-red);
+      border: 1px solid var(--zx-red);
+      color: #FFFFFF;
+      font-size: calc(13px * var(--zx-scale));
+      font-weight: 650;
+      white-space: nowrap;
+      transition: filter 140ms ease, transform 80ms ease;
+    }
+    .touch-48:hover:not(:disabled) .primary-red-chrome {
+      filter: brightness(1.07);
+    }
+    .touch-48:active:not(:disabled) .primary-red-chrome {
+      transform: scale(0.985);
+    }
+
+    /* Auxiliary collapsible block inside Speaker Reader */
+    .aux-collapse {
+      overflow: hidden;
+      max-height: 160px;
+      opacity: 1;
+      transition: max-height 220ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 180ms ease;
+    }
+    .aux-collapse.collapsed {
+      max-height: 0;
+      opacity: 0;
+    }
+
+    .zx-scroll {
+      overflow-y: auto;
+      overflow-x: auto;
+      scrollbar-width: thin;
+      scrollbar-color: #CFC8BA transparent;
+    }
+    .zx-scroll::-webkit-scrollbar { width: 5px; height: 5px; }
+    .zx-scroll::-webkit-scrollbar-thumb { background: #CFC8BA; border-radius: 99px; }
+
+    @keyframes counterPulse {
+      0% { background: rgba(46, 111, 78, 0.18); }
+      100% { background: transparent; }
+    }
+    .counter-flash {
+      animation: counterPulse 700ms ease-out;
+      border-radius: 6px;
+    }
+
+    .fab-capsule {
+      position: absolute;
+      right: 12px;
+      bottom: 12px;
+      z-index: 25;
+      min-height: 48px;
+      display: inline-flex;
+      align-items: center;
+      cursor: pointer;
+      border: 0;
+      background: transparent;
+      padding: 0;
+    }
+    .fab-capsule-inner {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 40px;
+      padding: 0 14px;
+      border-radius: 999px;
+      background: var(--zx-red);
+      color: #FFFFFF;
+      font-size: calc(12.5px * var(--zx-scale));
+      font-weight: 650;
+      box-shadow: 0 6px 16px rgba(31, 28, 24, 0.24);
+      white-space: nowrap;
+    }
+
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* PDF Highlight Interactive Span */
+    .hl-mark {
+      border-radius: 3px;
+      padding: 0 2px;
+      cursor: pointer;
+      transition: filter 120ms ease;
+    }
+    .hl-mark:hover {
+      filter: brightness(0.94);
+    }
+    .hl-yellow { background: var(--zx-hl-yellow); border-bottom: 1.5px solid #C6A227; }
+    .hl-blue   { background: var(--zx-hl-blue); border-bottom: 1.5px solid #4A83C0; }
+    .hl-rose   { background: var(--zx-hl-rose); border-bottom: 1.5px solid #C05A68; }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+  <div id="app" class="min-h-screen flex flex-col"></div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      // =========================================================================
+      // 1. CRISP LINEAR SVG ICONS (ZERO EMOJI, ZERO UNICODE ARROWS)
+      // =========================================================================
+      function svg(pathD, size = 18, extra = "") {
+        return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="shrink-0 ${extra}">${pathD}</svg>`;
+      }
+      const ICONS = {
+        back: (s=18) => svg('<path d="m15 18-6-6 6-6"/>', s),
+        next: (s=16) => svg('<path d="m9 18 6-6-6-6"/>', s),
+        chevDown: (s=16) => svg('<path d="m6 9 6 6 6-6"/>', s),
+        chevUp: (s=16) => svg('<path d="m18 15-6-6-6 6"/>', s),
+        close: (s=16) => svg('<path d="M18 6 6 18M6 6l12 12"/>', s),
+        check: (s=16) => svg('<path d="M20 6 9 17l-5-5"/>', s),
+        checkCircle: (s=16) => svg('<circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/>', s),
+        home: (s=19) => svg('<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/><path d="M9.5 20v-6h5v6"/>', s),
+        library: (s=19) => svg('<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/>', s),
+        present: (s=19) => svg('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M12 16v4"/><path d="M8 20h8"/><path d="m10 8 5 2-5 2z"/>', s),
+        user: (s=18) => svg('<circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-3.5 4.5-5 8-5s6.5 1.5 8 5"/>', s),
+        sliders: (s=17) => svg('<line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="9" cy="6" r="2" fill="currentColor"/><circle cx="15" cy="12" r="2" fill="currentColor"/><circle cx="11" cy="18" r="2" fill="currentColor"/>', s),
+        syncReturn: (s=15) => svg('<path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/>', s),
+        search: (s=16) => svg('<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>', s),
+        bookmark: (s=17, filled=false) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="${filled ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="shrink-0"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/></svg>`,
+        download: (s=15) => svg('<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 20h16"/>', s),
+        offlineDone: (s=15) => svg('<path d="M20 7 9 18l-5-5"/><path d="M4 21h16"/>', s),
+        wifiOff: (s=14) => svg('<path d="M2 2l20 20"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><path d="M5 13a10 10 0 0 1 5.17-2.62"/><path d="M15.3 10.6a10 10 0 0 1 3.7 2.4"/><line x1="12" y1="20" x2="12.01" y2="20"/>', s),
+        highlighter: (s=16) => svg('<path d="m9 11-6 6v3h3l6-6"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/>', s),
+        note: (s=16) => svg('<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M8 13h8"/><path d="M8 17h5"/>', s),
+        share: (s=16) => svg('<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4"/><path d="m15.4 6.5-6.8 4"/>', s),
+        filePdf: (s=16) => svg('<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 15h8"/>', s),
+        folder: (s=15) => svg('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>', s),
+        play: (s=15) => svg('<polygon points="6 4 20 12 6 20 6 4"/>', s),
+        pause: (s=15) => svg('<rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/>', s),
+        plus: (s=15) => svg('<path d="M12 5v14M5 12h14"/>', s),
+        minus: (s=15) => svg('<path d="M5 12h14"/>', s),
+        trash: (s=15) => svg('<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/>', s),
+        alert: (s=15) => svg('<circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>', s),
+        arrowRight: (s=15) => svg('<path d="M5 12h14"/><path d="m13 6 6 6-6 6"/>', s),
+        zoomIn: (s=15) => svg('<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/><path d="M11 8v6M8 11h6"/>', s),
+        wechatBubble: (s=16) => svg('<path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>', s),
+        boxSelect: (s=15) => svg('<rect x="4" y="4" width="16" height="16" rx="2" stroke-dasharray="3 2"/>', s),
+        eye: (s=15) => svg('<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2.5"/>', s)
+      };
+
+      // Official Zhixu SVG Mark from 参考/static/reader-logo.svg
+      function brandMarkSvg(width = 34) {
+        const h = Math.round(width * 704 / 1092);
+        return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${h}" viewBox="88 272 1092 704" role="img" aria-label="知序标志" class="shrink-0">
+          <defs>
+            <linearGradient id="zxCinnabar" x1="540" y1="390" x2="1170" y2="885" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#da3c49"/><stop offset="1" stop-color="#d93845"/>
+            </linearGradient>
+          </defs>
+          <path fill="#181818" fill-rule="evenodd" d="M207 282H665Q678 282 688 294L811 419Q837 445 810 470L716 561L659 506Q648 494 632 494H206C146 494 98 450 98 393S146 282 207 282ZM671 302V419Q671 427 679 427H795Z"/>
+          <path fill="#181818" fill-rule="evenodd" d="M410 516H550Q562 516 572 526L616 570L374 773H730Q743 773 754 784L854 889C885 921 855 966 811 966H177C144 966 121 944 121 911V783Q121 757 142 739ZM738 793V902Q738 910 746 910H851Z"/>
+          <g fill="url(#zxCinnabar)">
+            <path d="M827 527L966 399Q976 390 990 390H1143C1168 390 1179 417 1159 435L940 632Z"/>
+            <path d="M706 604L794 523L1137 840C1155 856 1148 884 1127 884H997Q985 884 975 874Z"/>
+            <path d="M537 752L691 617L783 710L744 745Q737 752 727 752Z"/>
+          </g>
+        </svg>`;
+      }
+
+      // =========================================================================
+      // 2. REAL DOMAIN DATA (GROUNDED IN HANDOFF DOCS & SCREENSHOTS)
+      // =========================================================================
+      const LONG_PDF_NAME = "2026秋季组会_多模态知识图谱补全与负采样三篇论文_逐页中文讲稿（终稿v3）.pdf";
+      const UNMAPPED_PDF_NAME = "补充消融实验与组会问答速查提纲_未关联页码版.pdf";
+      const HTML_SOURCE_NAME = "逐页中文讲稿.html";
+
+      const PRESENTATION_TITLE = "知识图谱补全三篇论文";
+      const PRESENTATION_LONG_SUBTITLE = "HFR-MKGC / RAA-KGC / DANS-KGC 多模态知识图谱补全与负采样机制横向对比汇报";
+
+      // Slide mapping: 1,2,3 -> PDF 1; 4,5,6 -> PDF 2; 7,8,9 -> PDF 3; 10,11 -> PDF 4; 12 -> unmapped; 13..34 -> PDF 5..12
+      const SLIDE_MAP = {};
+      for (let i = 1; i <= 34; i++) {
+        if (i <= 3) SLIDE_MAP[i] = 1;
+        else if (i <= 6) SLIDE_MAP[i] = 2;
+        else if (i <= 9) SLIDE_MAP[i] = 3;
+        else if (i <= 11) SLIDE_MAP[i] = 4;
+        else if (i === 12) SLIDE_MAP[i] = null; // Intentional unmapped slide
+        else SLIDE_MAP[i] = Math.min(12, 4 + Math.ceil((i - 12) / 3));
+      }
+
+      const SLIDE_TITLES = {
+        1: "01 · HFR-MKGC 论文信息",
+        2: "02 · 任务与动机（不同关系依赖不同模态）",
+        3: "03 · 三个设计各自解决什么",
+        4: "04 · 三路特征在三元组评分器汇合",
+        5: "05 · 第一阶段：原图特征与图像描述融合",
+        6: "06 · 关系感知模态门控权重分配",
+        7: "07 · RAA-KGC 关系引导的邻居证据筛选",
+        8: "08 · 多跳邻域注意力聚合与推理路径",
+        9: "09 · RAA-KGC 与 HFR-MKGC 关键对比",
+        10: "10 · DANS-KGC 静态负采样为什么失效",
+        11: "11 · 结构与多模态联合对抗负采样",
+        12: "12 · 现场补充演示：跨数据集复杂度讨论（未关联讲稿页）"
+      };
+
+      const BUILTIN_NOTES = {
+        1: "开场先点出今天三篇论文的主线：都是多模态知识图谱补全，但分别从融合层级、关系引导邻居筛选、训练负采样三个切口切入。先看 HFR-MKGC 的基础设定。",
+        2: "重点讲清动机例子：查外貌属性时视觉特征贡献最大；但查人物声誉或学术头衔时，照片反而引入噪声，所以必须按查询关系动态调权。",
+        3: "用三句话总结 HFR-MKGC 的三板斧：两层门控融合、LLaVA 语义推理辅助打分、跨模态扰动负样本。下一页会切到结构图看三路如何汇合。",
+        4: "对应投影上的三路汇合架构图：先指左侧结构路径，再指中间文本与视觉路径，最后落到右侧三元组打分公式。",
+        5: "说明第一阶段先把原图特征和图像描述对齐，避免未对齐的低层像素噪声直接污染实体表示。",
+        8: "来到 RAA-KGC：与 HFR-MKGC 不同，这里重点不是单实体的多模态融合，而是沿着关系筛选真正有用的图谱邻居证据。",
+        12: "这一页为现场机动问答页，电脑上停留在复杂度表，没有绑定单独讲稿页码，可以继续看当前停靠位置或翻阅讲稿。"
+      };
+
+      const PDF_PAGES = {
+        1: {
+          header: "关系与负采样三篇论文｜逐页中文讲稿",
+          sub: "讲稿中标注的页码与原论文对应，可按投影节奏对照口播。",
+          blocks: [
+            {
+              kicker: "01 · HFR-MKGC",
+              title: "HFR-MKGC 论文信息",
+              en: "HFR-MKGC: Hierarchical Fusion Reasoning with MLLMs for Multi-modal Knowledge Graph Completion",
+              body: "今天讲三篇知识图谱补全论文。先看 HFR-MKGC，它在结构、文本和图像并存的图谱上做实体预测。RAA-KGC 也让查询关系参与证据选择，但它用的是图谱已经连上的邻居。DANS-KGC 则把重点放在训练中的负样本。先从第一篇的任务出发，看看图像到底在什么地方进入计算。",
+              ref: "依据 · Title page · PDF p.1"
+            },
+            {
+              kicker: "02 · HFR-MKGC",
+              title: "任务与动机",
+              en: "Different relations call for different modalities",
+              body: "图谱补全的基本输出是候选实体排名。给定头实体和关系，模型要把正确尾实体排到前面，补头也是同样的任务。多模态设定给实体额外配了描述和图片。比如查询外观，图像可能提供颜色和形状；换成声誉，歌手照片帮助就有限了。这篇论文面对的是同一个实体在不同查询下，结构、文本、图片应该各占多大权重。",
+              ref: "依据 · Task Definition · PDF p.2 / Figure 4 case · PDF p.7"
+            },
+            {
+              kicker: "03 · HFR-MKGC",
+              title: "三个设计各自解决什么",
+              en: "Fusion, reasoning, and negative samples",
+              body: "第一项是两层融合：先组合原图特征和图像描述，再根据当前关系混合三种模态。第二项给评分器加一个语义推理信号，由微调后的 LLaVA 根据已知实体及其上下文提出答案，再把生成的文本编码进去。第三项发生在训练，除了随机替换实体，还扰动视觉和文本表示，给模型更难区分的样本。三项分别对应输入表示、候选打分、训练监督，后面可以在同一张消融表里看它们。",
+              ref: "依据 · Introduction · PDF p.1 / Methodology · PDF p.3"
+            }
+          ]
+        },
+        2: {
+          header: "关系与负采样三篇论文｜逐页中文讲稿（第 2 页）",
+          sub: "对应演示第 4–6 页 · 输入融合与门控权重分配",
+          blocks: [
+            {
+              kicker: "04 · HFR-MKGC",
+              title: "三路特征在三元组评分器汇合",
+              en: "Three paths meet at the triple scorer",
+              body: "这张架构图把三条信息流拆得很清楚：左边是图谱邻接矩阵编码出的结构表示，中间先把图像特征与 Caption 文本做细粒度对齐，右边再把微调 LLaVA 生成的推理文本并入打分器，最后统一送到三元组得分函数里做排序。",
+              ref: "依据 · Architecture · PDF p.4"
+            },
+            {
+              kicker: "05 · HFR-MKGC",
+              title: "第一阶段：原图特征与图像描述融合",
+              en: "Stage 1 fuses an image with its caption",
+              body: "很多实体的网络配图存在背景杂乱或遮挡。这里先用图文交叉注意力让图像局部区域去对齐描述文本里的关键词，筛掉无关背景，形成更干净的视觉语义向量，再进入下一层的关系门控。",
+              ref: "依据 · Stage 1 Fusion · PDF p.4"
+            },
+            {
+              kicker: "06 · HFR-MKGC",
+              title: "关系感知模态门控权重分配",
+              en: "Relation-aware modality gating",
+              body: "第二阶段把当前查询关系的嵌入喂进门控网络，分别输出结构、文本、视觉三个归一化权重。口播时可以点一下台上右侧柱状图：颜色关系里图像占 0.54，而职业关系里文本和结构占到 0.85 以上。",
+              ref: "依据 · Gating Analysis · PDF p.5"
+            }
+          ]
+        },
+        3: {
+          header: "关系与负采样三篇论文｜逐页中文讲稿（第 3 页）",
+          sub: "对应演示第 7–9 页 · RAA-KGC 关系引导邻居筛选",
+          blocks: [
+            {
+              kicker: "07 · RAA-KGC",
+              title: "关系引导的邻居证据筛选",
+              en: "Relation-aware neighbor evidence selection",
+              body: "切到第二篇 RAA-KGC。同样是用查询关系去挑证据，HFR-MKGC 挑的是实体自身的模态权重，而 RAA-KGC 挑的是图谱里多跳邻居谁更可信，避免无关高频节点稀释推理信号。",
+              ref: "依据 · RAA-KGC Sec 3.1 · PDF p.2"
+            },
+            {
+              kicker: "08 · RAA-KGC",
+              title: "多跳邻域注意力聚合与推理路径",
+              en: "Multi-hop neighborhood attention",
+              body: "通过两跳子图抽取后，计算每条邻边关系与目标查询的语义相关性分数，配合模态一致性过滤，保留前 K 条高置信路径作为局部证据，在稀疏实体上提升尤其明显。",
+              ref: "依据 · RAA-KGC Sec 3.2 · PDF p.4"
+            },
+            {
+              kicker: "09 · RAA-KGC",
+              title: "与 HFR-MKGC 的关键设计对照",
+              en: "Comparison on sparsity and multimodal noise",
+              body: "总结两篇差异：HFR-MKGC 强在跨模态与 MLLM 推理信号补强；RAA-KGC 在没有 MLLM 额外推理开销的情况下，靠关系引导邻域筛选稳住了长尾实体的结构证据。",
+              ref: "依据 · Comparison Table · PDF p.6"
+            }
+          ]
+        },
+        4: {
+          header: "关系与负采样三篇论文｜逐页中文讲稿（第 4 页）",
+          sub: "对应演示第 10–11 页 · DANS-KGC 动态对抗负采样",
+          blocks: [
+            {
+              kicker: "10 · DANS-KGC",
+              title: "传统随机负采样在多模态下的塌缩",
+              en: "Why uniform negative sampling stalls",
+              body: "第三篇 DANS-KGC 聚焦训练监督：随机替换尾实体往往采到语义完全无关的负样本，模型只看单模态捷径就能轻松分辨，导致真正难分的局部特征学不充分。",
+              ref: "依据 · DANS-KGC Sec 1 · PDF p.1"
+            },
+            {
+              kicker: "11 · DANS-KGC",
+              title: "结构与多模态联合对抗负采样",
+              en: "Adversarial multimodal hard negatives",
+              body: "它在结构邻近和视觉相似两个空间同时构造难负样本，并用渐进温度系数控制难度曲线，避免训练初期被噪声假阴性带偏。",
+              ref: "依据 · DANS-KGC Sec 3 · PDF p.4"
+            }
+          ]
+        }
+      };
+
+      function getPdfPageContent(p) {
+        if (PDF_PAGES[p]) return PDF_PAGES[p];
+        return {
+          header: `关系与负采样三篇论文｜逐页中文讲稿（第 ${p} 页）`,
+          sub: `第 ${p} / 12 页 · 实验对照与组会总结`,
+          blocks: [
+            {
+              kicker: `${String(p * 2).padStart(2, "0")} · 综合消融与总结`,
+              title: `第 ${p} 页口播要点与实验数据核对`,
+              en: `Cross-paper evaluation summary · PDF page ${p}`,
+              body: `本页对应 FB15k-237-IMG 与 DB15K 数据集消融表格，重点说明三类方法在 Hits@1 与 MRR 上的分工边界，以及多模态特征缺失 40% 时的鲁棒性对比。`,
+              ref: `依据 · Main Experiments · PDF p.${p}`
+            }
+          ]
+        };
+      }
+
+      const SPEAKER_SOURCES = [
+        {
+          id: "builtin",
+          format: "builtin",
+          tag: "内置",
+          name: "稿件内置讲稿",
+          detail: "34 页逐页口播提纲 · 可跟随电脑",
+          mapped: true,
+          disabled: false
+        },
+        {
+          id: "pdf-mapped",
+          format: "pdf",
+          tag: "PDF",
+          name: LONG_PDF_NAME,
+          detail: "12 页 · 已关联 34 / 34 页 · 已缓存离线",
+          mapped: true,
+          pages: 12,
+          disabled: false
+        },
+        {
+          id: "pdf-unmapped",
+          format: "pdf",
+          tag: "PDF",
+          name: UNMAPPED_PDF_NAME,
+          detail: "6 页 · 未关联页码（独立阅读）",
+          mapped: false,
+          pages: 6,
+          disabled: false
+        },
+        {
+          id: "html-legacy",
+          format: "html",
+          tag: "HTML",
+          name: HTML_SOURCE_NAME,
+          detail: "首版原生支持内置讲稿与 PDF，请在电脑端关联 PDF 或切换内置讲稿",
+          mapped: false,
+          disabled: true
+        }
+      ];
+
+      // =========================================================================
+      // 3. INTERACTIVE PROTOTYPE STATE
+      // =========================================================================
+      const state = {
+        studioTab: "prototype", // 'prototype' | 'three-screens' | 'five-screens' | 'architecture'
+        flow: "flow1", // 'flow1' (speaker sync) | 'flow2' (wechat share -> read -> resume)
+        screenWidth: "390", // '390' | '360'
+        fontScale: "1.0", // '1.0' | '1.26'
+        showTouchAudit: false,
+
+        // Phone app navigation state
+        phoneRoute: "home", // 'home' | 'library' | 'presentations' | 'speaker' | 'paper' | 'deck-preview' | 'account' | 'wechat'
+        prevTab: "home",
+        activeSheet: null, // null | 'source-picker' | 'speaker-settings' | 'share-import' | 'annotation-composer' | 'annotations-list'
+
+        // Desktop live presentation simulator
+        desktopLive: true,
+        desktopOnline: true,
+        desktopEnded: false,
+        desktopSlide: 3, // 1..34
+        desktopTotal: 34,
+
+        // Speaker reader state
+        speakerSourceId: "pdf-mapped",
+        speakerLocalSlide: 3,
+        speakerDocPage: 1,
+        speakerFollowing: true,
+        speakerIndependent: false,
+        speakerAuxCollapsed: false,
+        speakerScrollTop: 0,
+        speakerScrollLeft: 0,
+        speakerZoom: 120, // % (100..180)
+        speakerBuiltinFont: 19, // sp
+        speakerNoticeDismissed: new Set(),
+        speakerFlash: false,
+        walkthroughRunning: false,
+        walkthroughNote: "",
+
+        // Checklist trackers for Flow 1
+        f1Checks: {
+          openedFromHome: false,
+          samePageKeptScroll: false,
+          switchedToPage2: false,
+          detachedAndResumed: false,
+          collapsedAndExpanded: false
+        },
+
+        // Library & Papers state (Flow 2)
+        libCategory: "all",
+        libQuery: "",
+        duplicateSimulation: false,
+        shareImported: false,
+        importTitle: "HFR-MKGC：多模态知识图谱补全中的层级融合推理（2026精读版）",
+        importCategory: "多模态图谱",
+        importOffline: true,
+
+        papers: [
+          {
+            id: "p-raA",
+            title: "RAA-KGC：面向多模态知识图谱补全的关系感知邻居注意力网络",
+            category: "多模态图谱",
+            pages: 28,
+            currentPage: 14,
+            offline: true,
+            bookmarked: true,
+            noteCount: 4,
+            lastReadLabel: "2 小时前",
+            sourceDeck: "知识图谱补全三篇论文",
+            highlights: [
+              { id: "h1", page: 14, color: "yellow", quote: "relation-guided neighbor selection suppresses modality noise on long-tail entities", note: "长尾实体上靠关系过滤邻居噪音，比单纯加图像权重更稳。" },
+              { id: "h2", page: 14, color: "blue", quote: "two-hop subgraph attention preserves structural consistency under 40% missing images", note: "缺图 40% 消融实验数据点，组会第 9 页可直接引用。" }
+            ]
+          },
+          {
+            id: "p-dans",
+            title: "DANS-KGC：联合结构与跨模态对抗负采样的知识图谱表示学习",
+            category: "负采样对比",
+            pages: 16,
+            currentPage: 5,
+            offline: false,
+            bookmarked: false,
+            noteCount: 2,
+            lastReadLabel: "昨天",
+            sourceDeck: "知识图谱补全三篇论文",
+            highlights: [
+              { id: "h3", page: 5, color: "rose", quote: "hard negatives sampled from visual-structural boundary prevent shortcut collapse", note: "注意温度退火调度，防止假阴性干扰早期收敛。" }
+            ]
+          },
+          {
+            id: "p-mllm",
+            title: "Survey on Multimodal Knowledge Graph Completion with MLLMs (TPAMI 2026)",
+            category: "大语言模型推理",
+            pages: 32,
+            currentPage: 21,
+            offline: true,
+            bookmarked: true,
+            noteCount: 6,
+            lastReadLabel: "3 天前",
+            sourceDeck: "组会文献综述模板",
+            highlights: []
+          }
+        ],
+        activePaperId: "p-raA",
+        selectedHighlightId: null,
+        composerColor: "yellow",
+        composerMode: "highlight", // 'highlight' | 'rect' | 'page'
+        composerQuote: "hierarchical two-stage fusion gates visual and textual cues conditioned on the query relation",
+        composerNote: "",
+
+        // Deck native PDF preview state
+        deckPreviewTitle: "知识图谱补全三篇论文",
+        deckPreviewPage: 3,
+        deckPreviewTotal: 34,
+
+        // Checklist trackers for Flow 2
+        f2Checks: {
+          sharedFromWeChat: false,
+          importedPaper: false,
+          readAndAnnotated: false,
+          resumedFromHome: false
+        }
+      };
+
+      // =========================================================================
+      // 4. HELPERS & LIVE ENGINE
+      // =========================================================================
+      function esc(str) {
+        return String(str)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function currentSource() {
+        return SPEAKER_SOURCES.find(s => s.id === state.speakerSourceId) || SPEAKER_SOURCES[1];
+      }
+
+      function getActivePaper() {
+        return state.papers.find(p => p.id === state.activePaperId) || state.papers[0];
+      }
+
+      function mappedPdfForSlide(slideIdx) {
+        return Object.prototype.hasOwnProperty.call(SLIDE_MAP, slideIdx) ? SLIDE_MAP[slideIdx] : null;
+      }
+
+      function speakerComputedState() {
+        const src = currentSource();
+        const isPdf = src.format === "pdf";
+        const isBuiltin = src.format === "builtin";
+        const mappedTarget = isPdf ? (src.mapped ? mappedPdfForSlide(state.speakerLocalSlide) : null) : state.speakerLocalSlide;
+        const paused = !state.desktopOnline || !state.desktopLive;
+        const unmappedSlide = isPdf && src.mapped && mappedTarget === null;
+        const sourceUnmapped = !src.mapped;
+        const effectivelyIndependent = state.speakerIndependent || sourceUnmapped || unmappedSlide;
+
+        let badgeText = "跟随电脑";
+        let badgeTone = "live";
+        if (state.desktopEnded) { badgeText = "演示已结束"; badgeTone = "quiet"; }
+        else if (!state.desktopOnline || !state.desktopLive) { badgeText = "同步已暂停"; badgeTone = "paused"; }
+        else if (state.speakerIndependent || sourceUnmapped) { badgeText = "独立阅读"; badgeTone = "quiet"; }
+        else if (!state.speakerFollowing) { badgeText = "自由浏览"; badgeTone = "paused"; }
+
+        const showFab = (!state.speakerFollowing || state.speakerIndependent) &&
+                        src.mapped && state.desktopLive && state.desktopOnline && !state.desktopEnded;
+
+        return {
+          src, isPdf, isBuiltin, mappedTarget, paused,
+          unmappedSlide, sourceUnmapped, effectivelyIndependent,
+          badgeText, badgeTone, showFab
+        };
+      }
+
+      function applyDesktopSlideChange(nextSlide) {
+        const prevDoc = state.speakerDocPage;
+        state.desktopSlide = Math.max(1, Math.min(34, nextSlide));
+        const src = currentSource();
+        if (state.speakerFollowing && !state.speakerIndependent && state.desktopLive && state.desktopOnline && !state.desktopEnded) {
+          state.speakerLocalSlide = state.desktopSlide;
+          if (src.format === "pdf" && src.mapped) {
+            const targetPdf = mappedPdfForSlide(state.desktopSlide);
+            if (targetPdf !== null) {
+              if (targetPdf === prevDoc) {
+                // SAME PDF PAGE: KEEP EXACT SCROLL & ZOOM! ONLY UPDATE SLIDE NUMBER
+                state.speakerFlash = true;
+                if (state.speakerScrollTop > 40) state.f1Checks.samePageKeptScroll = true;
+              } else {
+                state.speakerDocPage = targetPdf;
+                state.speakerScrollTop = 0;
+                state.speakerScrollLeft = 0;
+                state.f1Checks.switchedToPage2 = true;
+              }
+            }
+          } else {
+            state.speakerScrollTop = 0;
+          }
+        }
+      }
+
+      function renderPhoneSpeaker(opts = {}) {
+        // Allows both live mode (interactive) and static showcase mode (forced overrides)
+        const liveMode = opts.live !== false;
+        const slide = opts.slide ?? state.speakerLocalSlide;
+        const desktopSlide = opts.desktopSlide ?? state.desktopSlide;
+        const docPage = opts.docPage ?? state.speakerDocPage;
+        const sourceId = opts.sourceId ?? state.speakerSourceId;
+        const collapsed = opts.collapsed ?? state.speakerAuxCollapsed;
+        const following = opts.following ?? state.speakerFollowing;
+        const independent = opts.independent ?? state.speakerIndependent;
+        const online = opts.online ?? state.desktopOnline;
+        const ended = opts.ended ?? state.desktopEnded;
+        const zoom = opts.zoom ?? state.speakerZoom;
+        const noticeKey = opts.noticeMode ?? null; // 'unmapped-source' | 'paused' | null
+
+        const src = SPEAKER_SOURCES.find(s => s.id === sourceId) || SPEAKER_SOURCES[1];
+        const isPdf = src.format === "pdf";
+        const mappedVal = isPdf ? (src.mapped ? mappedPdfForSlide(slide) : null) : slide;
+        const showFab = opts.forceFab ?? ((!following || independent) && src.mapped && online && !ended);
+
+        let badgeText = "跟随电脑";
+        let badgeStyle = "color: var(--zx-green);";
+        let dotColor = "var(--zx-green)";
+        if (ended) { badgeText = "演示已结束"; badgeStyle = "color: var(--zx-muted);"; dotColor = "var(--zx-muted)"; }
+        else if (!online) { badgeText = "同步已暂停"; badgeStyle = "color: var(--zx-amber);"; dotColor = "var(--zx-amber)"; }
+        else if (independent || !src.mapped) { badgeText = "独立阅读"; badgeStyle = "color: var(--zx-muted);"; dotColor = "var(--zx-muted)"; }
+        else if (!following) { badgeText = "自由浏览"; badgeStyle = "color: var(--zx-amber);"; dotColor = "var(--zx-amber)"; }
+
+        // Notice bar determination
+        let noticeHtml = "";
+        if (noticeKey === "unmapped-source" || (liveMode && !src.mapped && !state.speakerNoticeDismissed.has(src.id))) {
+          noticeHtml = `<div class="flex items-center justify-between gap-2 px-3.5 py-0.5 border-b border-[#EDD7CC] bg-[var(--zx-wash)] text-[var(--zx-red)] text-xs shrink-0">
+            <span class="flex items-center gap-1.5 py-1.5 leading-snug">${ICONS.alert(14)} <span>未关联页码 · 仍可继续独立阅读此 PDF</span></span>
+            <button type="button" ${liveMode ? 'data-action="dismiss-notice"' : ''} class="touch-48 text-[var(--zx-red)]" aria-label="关闭提示">
+              <span class="light-btn-chrome icon-only">${ICONS.close(16)}</span>
+            </button>
+          </div>`;
+        } else if (noticeKey === "paused" || (liveMode && !online && !ended)) {
+          noticeHtml = `<div class="flex items-center justify-between gap-2 px-3.5 py-2 border-b border-[#EAD9C5] bg-[var(--zx-amber-wash)] text-[var(--zx-amber)] text-xs shrink-0">
+            <span class="flex items-center gap-1.5 leading-snug">${ICONS.wifiOff(14)} <span>电脑连接中断，已保留离线缓存内容与当前阅读位置</span></span>
+          </div>`;
+        } else if (ended) {
+          noticeHtml = `<div class="flex items-center justify-between gap-2 px-3.5 py-2 border-b border-[var(--zx-line)] bg-[var(--zx-panel)] text-[var(--zx-muted)] text-xs shrink-0">
+            <span>电脑已结束演示 · 手机保留当前讲稿，可随时返回</span>
+          </div>`;
+        } else if (liveMode && isPdf && src.mapped && mappedVal === null && !independent) {
+          noticeHtml = `<div class="flex items-center justify-between gap-2 px-3.5 py-1 border-b border-[#EDD7CC] bg-[var(--zx-wash)] text-[var(--zx-red)] text-xs shrink-0">
+            <span class="py-1 leading-snug">第 ${slide} 页未关联 PDF 页码 · 已保留当前位置供继续阅读</span>
+          </div>`;
+        }
+
+        // Main viewport content
+        let bodyHtml = "";
+        if (isPdf) {
+          const pdfData = getPdfPageContent(docPage);
+          const scaleRatio = zoom / 100;
+          bodyHtml = `
+            <div class="p-2.5 pb-[76px]" style="width:${Math.max(100, Math.round(scaleRatio * 100))}%;">
+              <div class="bg-[var(--zx-sheet)] border border-[#E5E0D6] rounded-xl p-4 shadow-sm" style="font-size:${Math.round(13.5 * scaleRatio * (state.fontScale === '1.26' ? 1.15 : 1))}px;">
+                <div class="border-b border-[var(--zx-line)] pb-2.5 mb-3">
+                  <div class="font-bold text-[1.15em] text-[var(--zx-ink)] leading-snug">${esc(pdfData.header)}</div>
+                  <div class="text-[0.82em] text-[var(--zx-muted)] mt-1">${esc(pdfData.sub)}</div>
+                </div>
+                <div class="space-y-4">
+                  ${pdfData.blocks.map((b, idx) => `
+                    <article class="${idx > 0 ? 'pt-3.5 border-t border-[var(--zx-line)]' : ''}">
+                      <div class="text-[0.76em] font-semibold tracking-wide text-[var(--zx-muted)]">${esc(b.kicker)}</div>
+                      <h4 class="font-bold text-[1.06em] text-[var(--zx-ink)] mt-0.5 leading-snug">${esc(b.title)}</h4>
+                      <div class="text-[0.8em] text-[var(--zx-muted)] mt-0.5">${esc(b.en)}</div>
+                      <p class="text-[0.94em] leading-[1.72] text-[var(--zx-ink)] mt-2">${esc(b.body)}</p>
+                      <div class="text-[0.76em] text-[#456B8D] underline underline-offset-2 mt-1.5">${esc(b.ref)}</div>
+                    </article>
+                  `).join("")}
+                </div>
+              </div>
+            </div>`;
+        } else {
+          const noteText = BUILTIN_NOTES[slide] || `这一页（第 ${slide} 张）在讲稿编辑器中已设置核心要点提示：先对照台上图表结论，再过渡到消融实验边界。`;
+          const slideTitle = SLIDE_TITLES[slide] || `第 ${slide} 张 · 实验对照与核心发现`;
+          const nextTitle = slide < 34 ? (SLIDE_TITLES[slide + 1] || `第 ${slide + 1} 张 · 后续讨论`) : "";
+          bodyHtml = `
+            <div class="p-3 pb-[76px]">
+              <div class="bg-[var(--zx-sheet)] border border-[#E5E0D6] rounded-xl p-4 shadow-sm">
+                <div class="text-xs font-semibold text-[var(--zx-muted)]">第 ${slide} / 34 张 · 稿件内置讲稿</div>
+                <h3 class="text-[17px] font-bold text-[var(--zx-ink)] mt-1 leading-snug">${esc(slideTitle)}</h3>
+                <div class="mt-3 text-[var(--zx-ink)] whitespace-pre-wrap leading-[1.78]" style="font-size:${opts.builtinFont ?? state.speakerBuiltinFont}px;">${esc(noteText)}</div>
+                ${nextTitle ? `<div class="mt-5 pt-3 border-t border-[var(--zx-line)]">
+                  <div class="text-xs text-[var(--zx-muted)]">下一页预告</div>
+                  <div class="text-[13px] font-medium text-[var(--zx-ink)] mt-0.5">${esc(nextTitle)}</div>
+                </div>` : ""}
+              </div>
+            </div>`;
+        }
+
+        // Bottom bar counter logic (strictly NO keep-screen-on, NO swipe tips)
+        const isIndependentPdfView = isPdf && (independent || !src.mapped);
+        const primaryCounter = isIndependentPdfView
+          ? `PDF ${docPage} / ${src.pages || 12}`
+          : `演示 ${slide} / 34`;
+        const secondaryCounter = isPdf && !isIndependentPdfView
+          ? `PDF ${docPage} / ${src.pages || 12}`
+          : "";
+
+        return `
+          <!-- Top Compact Bar (48dp) -->
+          <header class="h-12 px-2 flex items-center justify-between border-b border-[var(--zx-line)] bg-[var(--zx-paper)] shrink-0">
+            <div class="flex items-center min-w-0">
+              <button type="button" ${liveMode ? 'data-action="back-from-speaker"' : ''} class="touch-48" aria-label="返回">
+                <span class="light-btn-chrome icon-only">${ICONS.back(19)}</span>
+              </button>
+              <span class="font-bold text-[15.5px] text-[var(--zx-ink)] truncate">演讲讲稿</span>
+            </div>
+            <div class="flex items-center gap-0.5">
+              <button type="button" ${liveMode ? 'data-action="toggle-aux"' : ''} class="touch-48" aria-label="${collapsed ? '展开同步与来源栏' : '收起同步与来源栏'}">
+                <span class="light-btn-chrome icon-only text-[var(--zx-muted)]">${collapsed ? ICONS.chevDown(17) : ICONS.chevUp(17)}</span>
+              </button>
+              <button type="button" ${liveMode ? 'data-action="open-sheet" data-sheet="speaker-settings"' : ''} class="touch-48" aria-label="阅读设置">
+                <span class="light-btn-chrome soft px-2.5 h-8 text-xs font-semibold">${ICONS.sliders(14)} <span>阅读设置</span></span>
+              </button>
+            </div>
+          </header>
+
+          <!-- Collapsible Auxiliary Header (Sync Row + Source Picker Row = 90dp gained when collapsed) -->
+          <div class="aux-collapse ${collapsed ? 'collapsed' : ''} shrink-0 bg-[var(--zx-paper)]">
+            <div class="px-3.5 py-1.5 border-b border-[var(--zx-line)] flex items-center justify-between gap-2 min-h-[46px]">
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-1.5 text-xs font-semibold" style="${badgeStyle}">
+                  <span class="w-2 h-2 rounded-full shrink-0" style="background:${dotColor};"></span>
+                  <span>${badgeText}</span>
+                  ${isPdf && zoom !== 100 ? `<span class="text-[11px] font-normal text-[var(--zx-muted)] tabular-nums">· ${zoom}%</span>` : ""}
+                </div>
+                <div class="text-xs text-[var(--zx-muted)] truncate mt-0.5">${esc(PRESENTATION_TITLE)}</div>
+              </div>
+              ${src.mapped && !ended ? `
+                <button type="button" ${liveMode ? 'data-action="toggle-independent"' : ''} class="touch-48">
+                  <span class="light-btn-chrome soft h-8 px-2.5 text-xs">${independent ? '恢复按页跟随' : '独立阅读'}</span>
+                </button>
+              ` : ""}
+            </div>
+
+            <button type="button" ${liveMode ? 'data-action="open-sheet" data-sheet="source-picker"' : ''} class="touch-48 full-w bg-[var(--zx-panel)] border-b border-[var(--zx-line)] px-3.5 py-1.5 gap-2">
+              <span class="flex items-center gap-2 min-w-0 flex-1">
+                <span class="px-1.5 py-0.5 rounded border text-[11px] font-bold shrink-0 ${isPdf ? 'border-[#E5C5BD] text-[var(--zx-red)] bg-white' : 'border-[var(--zx-line)] text-[var(--zx-muted)] bg-white'}">${src.tag}</span>
+                <span class="text-[13px] font-semibold text-[var(--zx-ink)] truncate">${esc(src.name)}</span>
+              </span>
+              <span class="flex items-center gap-1 text-xs text-[var(--zx-muted)] shrink-0">
+                <span>切换来源</span>
+                ${ICONS.chevDown(14)}
+              </span>
+            </button>
+          </div>
+
+          ${noticeHtml}
+
+          <!-- Continuous Reading Viewport + Bottom-Right Floating Red Capsule FAB -->
+          <div class="relative flex-1 min-h-0 bg-[var(--zx-canvas)] flex flex-col">
+            <div ${liveMode ? 'id="live-speaker-viewport"' : ''} class="zx-scroll flex-1 min-h-0">
+              ${bodyHtml}
+            </div>
+
+            ${showFab ? `
+              <button type="button" ${liveMode ? 'data-action="resume-follow"' : ''} class="fab-capsule touch-48" aria-label="回到电脑第 ${desktopSlide} 页">
+                <span class="fab-capsule-inner">
+                  ${ICONS.syncReturn(14)}
+                  <span class="tabular-nums">回到电脑第 ${desktopSlide} 页</span>
+                </span>
+              </button>
+            ` : ""}
+          </div>
+
+          <!-- Disciplined Bottom Paging Bar: ONLY Prev / Dual Counter / Next (NO keep-screen-on, NO tutorial hints) -->
+          <footer class="px-2.5 py-1 border-t border-[var(--zx-line)] bg-[var(--zx-panel)] shrink-0">
+            <div class="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+              <div class="justify-self-start">
+                <button type="button" ${liveMode ? 'data-action="speaker-prev"' : ''} ${(isIndependentPdfView ? docPage <= 1 : slide <= 1) ? 'disabled' : ''} class="touch-48">
+                  <span class="light-btn-chrome px-3 h-9">${ICONS.back(14)}<span>上一页</span></span>
+                </button>
+              </div>
+              <div class="text-center px-2 py-0.5 ${liveMode && state.speakerFlash ? 'counter-flash' : ''}">
+                <div class="text-[15.5px] font-bold text-[var(--zx-ink)] tabular-nums leading-tight">${primaryCounter}</div>
+                ${secondaryCounter ? `<div class="text-[11.5px] font-medium text-[var(--zx-muted)] tabular-nums mt-0.5">${secondaryCounter}</div>` : ""}
+              </div>
+              <div class="justify-self-end">
+                <button type="button" ${liveMode ? 'data-action="speaker-next"' : ''} ${(isIndependentPdfView ? docPage >= (src.pages || 12) : slide >= 34) ? 'disabled' : ''} class="touch-48">
+                  <span class="light-btn-chrome px-3 h-9"><span>下一页</span>${ICONS.next(14)}</span>
+                </button>
+              </div>
+            </div>
+          </footer>
+        `;
+      }
+
+      // =========================================================================
+      // 5. INDIVIDUAL FULL SCREENS & LOCAL EXPANDED STATES
+      // =========================================================================
+      function renderBottomNav(activeTab, liveMode = true) {
+        const tabs = [
+          { id: "home", label: "首页", icon: ICONS.home(19) },
+          { id: "library", label: "资料库", icon: ICONS.library(19) },
+          { id: "presentations", label: "演示", icon: ICONS.present(19) }
+        ];
+        return `
+          <nav class="border-t border-[var(--zx-line)] bg-[var(--zx-paper)] px-2 grid grid-cols-3 shrink-0" aria-label="主导航">
+            ${tabs.map(t => {
+              const isAct = activeTab === t.id;
+              return `
+                <button type="button" ${liveMode ? `data-action="nav-tab" data-tab="${t.id}"` : ''} class="touch-48 flex-col gap-0.5 py-1 ${isAct ? 'text-[var(--zx-red)] font-bold' : 'text-[var(--zx-muted)] font-medium'}">
+                  <span class="px-3.5 py-1 rounded-full ${isAct ? 'bg-[var(--zx-wash)]' : ''} flex items-center justify-center">${t.icon}</span>
+                  <span class="text-[11px] leading-none mt-0.5">${t.label}</span>
+                </button>
+              `;
+            }).join("")}
+          </nav>
+        `;
+      }
+
+      function renderPaperThumb(accent = "#992B1D", pagesLabel = "PDF", w = 60, h = 84) {
+        return `
+          <div class="shrink-0 rounded-lg border border-[#D7CFC2] bg-white flex flex-col justify-between p-1.5 shadow-sm" style="width:${w}px;height:${h}px;">
+            <div class="space-y-1">
+              <div class="h-1.5 rounded-full w-4/5" style="background:${accent};opacity:0.75;"></div>
+              <div class="h-1 rounded-full bg-[#D8D1C4] w-full"></div>
+              <div class="h-1 rounded-full bg-[#E6E0D5] w-5/6"></div>
+              <div class="h-1 rounded-full bg-[#E6E0D5] w-4/6"></div>
+            </div>
+            <div class="grid grid-cols-2 gap-1 my-1">
+              <div class="h-4 rounded-[3px] bg-[#F5F2EB] border border-[#E4DFD4]"></div>
+              <div class="h-4 rounded-[3px] bg-[#F5F2EB] border border-[#E4DFD4]"></div>
+            </div>
+            <div class="text-[9px] font-bold tracking-wider text-[var(--zx-muted)]">${pagesLabel}</div>
+          </div>
+        `;
+      }
+
+      function renderPhoneHome(opts = {}) {
+        const liveMode = opts.live !== false;
+        const hasLiveDemo = opts.hasLiveDemo ?? state.desktopLive;
+        const desktopSlide = opts.desktopSlide ?? state.desktopSlide;
+        const topPaper = opts.topPaper ?? state.papers[0];
+
+        return `
+          <header class="h-[52px] px-3.5 flex items-center justify-between border-b border-[var(--zx-line)] bg-[var(--zx-paper)] shrink-0">
+            <div class="flex items-center gap-2.5 min-w-0">
+              ${brandMarkSvg(30)}
+              <div class="leading-tight">
+                <div class="font-bold text-[16px] tracking-tight text-[var(--zx-ink)]">知序</div>
+                <div class="text-[11px] text-[var(--zx-muted)]">研究阅读与随身讲稿</div>
+              </div>
+            </div>
+            <button type="button" ${liveMode ? 'data-action="open-account"' : ''} class="touch-48" aria-label="账号与离线存储">
+              <span class="light-btn-chrome soft px-2.5 h-8 text-xs">${ICONS.user(15)} <span>账号 · 离线</span></span>
+            </button>
+          </header>
+
+          <div class="zx-scroll flex-1 min-h-0 p-3.5 space-y-3.5 bg-[var(--zx-paper)]">
+            ${hasLiveDemo ? `
+              <!-- LIVE PRESENTATION HERO CARD (ONLY 1 SOLID RED CTA) -->
+              <section class="rounded-2xl border border-[#DFC7BE] bg-[#FBF2EE] p-3.5 space-y-2.5">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-[var(--zx-green-wash)] text-[var(--zx-green)] text-xs font-bold">
+                    <span class="w-2 h-2 rounded-full bg-[var(--zx-green)]"></span>
+                    电脑正在演示
+                  </span>
+                  <span class="text-xs font-semibold text-[var(--zx-muted)] tabular-nums">第 ${desktopSlide} / 34 页</span>
+                </div>
+                <div>
+                  <h2 class="text-[16px] font-bold text-[var(--zx-ink)] leading-snug">${esc(PRESENTATION_LONG_SUBTITLE)}</h2>
+                  <p class="text-xs text-[var(--zx-muted)] mt-1 leading-relaxed break-all">已关联讲稿：${esc(LONG_PDF_NAME)}</p>
+                </div>
+                <div class="pt-0.5 flex items-center justify-between gap-2">
+                  <span class="text-xs text-[var(--zx-green)] font-medium flex items-center gap-1">${ICONS.offlineDone(13)} PDF 已就绪</span>
+                  <button type="button" ${liveMode ? 'data-action="open-speaker-from-home"' : ''} class="touch-48">
+                    <span class="primary-red-chrome">${ICONS.present(15)}<span>查看讲稿</span></span>
+                  </button>
+                </div>
+              </section>
+            ` : ""}
+
+            <!-- CONTINUE READING CARD (TOP POSITION WHEN IDLE; SECONDARY LIGHT BUTTON WHEN DEMO LIVE) -->
+            <section class="rounded-2xl border border-[var(--zx-line)] bg-[var(--zx-sheet)] p-3.5 space-y-3">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-bold tracking-wide text-[var(--zx-muted)]">${hasLiveDemo ? '继续阅读' : '接着上次位置读'}</span>
+                <span class="text-xs text-[var(--zx-muted)] tabular-nums">${esc(topPaper.lastReadLabel || '刚刚')}</span>
+              </div>
+              <div class="flex gap-3 items-start">
+                ${renderPaperThumb("#992B1D", "PDF", 62, 86)}
+                <div class="min-w-0 flex-1">
+                  <h3 class="text-[15.5px] font-bold text-[var(--zx-ink)] leading-snug">${esc(topPaper.title)}</h3>
+                  <div class="flex flex-wrap items-center gap-1.5 mt-2">
+                    <span class="px-2 py-0.5 rounded bg-[var(--zx-panel)] text-[var(--zx-ink)] text-xs font-bold tabular-nums">第 ${topPaper.currentPage} / ${topPaper.pages} 页</span>
+                    ${topPaper.offline ? `<span class="px-2 py-0.5 rounded bg-[var(--zx-green-wash)] text-[var(--zx-green)] text-xs font-semibold">已离线</span>` : ""}
+                    ${topPaper.noteCount ? `<span class="text-xs text-[var(--zx-muted)]">${topPaper.noteCount} 条批注</span>` : ""}
+                  </div>
+                </div>
+              </div>
+              <div class="flex items-center justify-between gap-2 pt-1 border-t border-[var(--zx-line)]">
+                <span class="text-xs text-[var(--zx-muted)] truncate">${esc(topPaper.category)}</span>
+                <button type="button" ${liveMode ? `data-action="open-paper" data-id="${topPaper.id}"` : ''} class="touch-48">
+                  <span class="${hasLiveDemo ? 'light-btn-chrome' : 'primary-red-chrome'}">${ICONS.library(15)}<span>继续阅读</span></span>
+                </button>
+              </div>
+            </section>
+
+            <!-- RECENT MATERIALS / OFFLINE QUICK LIST -->
+            <section class="space-y-2">
+              <div class="flex items-center justify-between px-0.5">
+                <h4 class="text-xs font-bold tracking-wide text-[var(--zx-muted)]">最近资料与离线论文</h4>
+                <button type="button" ${liveMode ? 'data-action="nav-tab" data-tab="library"' : ''} class="touch-48 h-8 min-h-[36px] text-xs text-[var(--zx-red)] font-semibold">
+                  <span>全部文献</span>
+                </button>
+              </div>
+              <div class="rounded-2xl border border-[var(--zx-line)] bg-[var(--zx-sheet)] divide-y divide-[var(--zx-line)]">
+                ${state.papers.slice(0, 2).map(p => `
+                  <button type="button" ${liveMode ? `data-action="open-paper" data-id="${p.id}"` : ''} class="touch-48 full-w px-3.5 py-2.5 gap-3">
+                    <div class="min-w-0 flex-1">
+                      <div class="text-[13.5px] font-semibold text-[var(--zx-ink)] leading-snug line-clamp-2">${esc(p.title)}</div>
+                      <div class="text-xs text-[var(--zx-muted)] mt-1 tabular-nums">第 ${p.currentPage} / ${p.pages} 页 · ${p.offline ? '已离线' : '在线'}</div>
+                    </div>
+                    <span class="text-[var(--zx-muted)]">${ICONS.next(16)}</span>
+                  </button>
+                `).join("")}
+              </div>
+            </section>
+          </div>
+
+          ${renderBottomNav("home", liveMode)}
+        `;
+      }
+
+      function renderPhoneLibrary(opts = {}) {
+        const liveMode = opts.live !== false;
+        const cats = ["all", "多模态图谱", "负采样对比", "大语言模型推理"];
+        const q = state.libQuery.trim().toLowerCase();
+        const filtered = state.papers.filter(p => {
+          const catOk = state.libCategory === "all" || p.category === state.libCategory;
+          const qOk = !q || p.title.toLowerCase().includes(q) || p.category.toLowerCase().includes(q);
+          return catOk && qOk;
+        });
+
+        return `
+          <header class="px-3.5 pt-2 pb-2 border-b border-[var(--zx-line)] bg-[var(--zx-paper)] shrink-0 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <h2 class="text-[17px] font-bold text-[var(--zx-ink)]">文献资料库</h2>
+                <span class="text-xs text-[var(--zx-muted)] tabular-nums">${state.papers.length} 篇</span>
+              </div>
+              <button type="button" ${liveMode ? 'data-action="open-wechat-demo"' : ''} class="touch-48">
+                <span class="light-btn-chrome soft h-8 px-2.5 text-xs">${ICONS.plus(14)}<span>模拟接收 PDF</span></span>
+              </button>
+            </div>
+            <div class="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-[var(--zx-line)] bg-white">
+              <span class="text-[var(--zx-muted)]">${ICONS.search(15)}</span>
+              <input ${liveMode ? 'id="lib-search-input"' : ''} type="text" value="${esc(state.libQuery)}" placeholder="搜索中文/英文标题或分类…" class="w-full bg-transparent text-[13px] text-[var(--zx-ink)] outline-none" />
+            </div>
+            <div class="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              ${cats.map(c => {
+                const active = state.libCategory === c;
+                const label = c === "all" ? "全部" : c;
+                return `<button type="button" ${liveMode ? `data-action="lib-cat" data-cat="${esc(c)}"` : ''} class="px-2.5 py-1.5 rounded-lg text-xs font-semibold shrink-0 border ${active ? 'bg-[var(--zx-wash)] border-[var(--zx-wash-line)] text-[var(--zx-red)]' : 'bg-[var(--zx-panel)] border-transparent text-[var(--zx-muted)]'}">${label}</button>`;
+              }).join("")}
+            </div>
+          </header>
+
+          <div class="zx-scroll flex-1 min-h-0 p-3 space-y-2.5 bg-[var(--zx-paper)]">
+            ${filtered.map((p, idx) => `
+              <article class="rounded-2xl border border-[var(--zx-line)] bg-[var(--zx-sheet)] p-3 space-y-2.5">
+                <div class="flex gap-3 items-start">
+                  ${renderPaperThumb(idx === 0 ? "#992B1D" : "#4A647D", `${p.pages}P`, 58, 82)}
+                  <div class="min-w-0 flex-1">
+                    <div class="flex items-start justify-between gap-2">
+                      <h3 class="text-[14.5px] font-bold text-[var(--zx-ink)] leading-snug">${esc(p.title)}</h3>
+                      ${p.bookmarked ? `<span class="text-[var(--zx-red)] shrink-0 mt-0.5">${ICONS.bookmark(15, true)}</span>` : ""}
+                    </div>
+                    <div class="flex flex-wrap items-center gap-1.5 mt-1.5 text-xs text-[var(--zx-muted)]">
+                      <span class="px-1.5 py-0.5 rounded bg-[var(--zx-panel)] text-[var(--zx-ink)] font-medium">${esc(p.category)}</span>
+                      <span class="tabular-nums font-semibold text-[var(--zx-ink)]">第 ${p.currentPage} / ${p.pages} 页</span>
+                      <span>· ${p.noteCount} 条批注</span>
+                    </div>
+                    ${p.sourceDeck ? `<div class="text-[11.5px] text-[var(--zx-muted)] mt-1 truncate">关联汇报：${esc(p.sourceDeck)}</div>` : ""}
+                  </div>
+                </div>
+                <div class="flex items-center justify-between gap-2 pt-1 border-t border-[var(--zx-line)]">
+                  <button type="button" ${liveMode ? `data-action="toggle-paper-offline" data-id="${p.id}"` : ''} class="touch-48">
+                    <span class="light-btn-chrome h-8 px-2.5 text-xs ${p.offline ? 'border-[#BFD8C9] bg-[var(--zx-green-wash)] text-[var(--zx-green)]' : ''}">
+                      ${p.offline ? ICONS.offlineDone(13) : ICONS.download(13)}
+                      <span>${p.offline ? '已离线' : '缓存离线'}</span>
+                    </span>
+                  </button>
+                  <button type="button" ${liveMode ? `data-action="open-paper" data-id="${p.id}"` : ''} class="touch-48">
+                    <span class="${idx === 0 ? 'primary-red-chrome min-h-[36px] py-1 px-3.5 text-xs' : 'light-btn-chrome h-8 px-3.5 text-xs'}">接着读</span>
+                  </button>
+                </div>
+              </article>
+            `).join("")}
+          </div>
+
+          ${renderBottomNav("library", liveMode)}
+        `;
+      }
+
+      function renderPhonePresentations(opts = {}) {
+        const liveMode = opts.live !== false;
+        const decks = [
+          {
+            id: "d1",
+            title: "知识图谱补全三篇论文",
+            topic: "多模态知识图谱",
+            date: "2026-11-24",
+            status: "已发布",
+            live: state.desktopLive,
+            hasPdfNotes: true,
+            notesFile: LONG_PDF_NAME
+          },
+          {
+            id: "d2",
+            title: "DANS-KGC 动态多模态对抗负采样精讲",
+            topic: "负采样对比",
+            date: "2026-11-18",
+            status: "草稿 · 可导出预览",
+            live: false,
+            hasPdfNotes: true,
+            notesFile: "DANS-KGC_单篇汇报逐页讲稿.pdf"
+          },
+          {
+            id: "d3",
+            title: "视觉推理模型（MLLM）在图谱问答中的消融汇总",
+            topic: "大语言模型推理",
+            date: "2026-11-10",
+            status: "已发布",
+            live: false,
+            hasPdfNotes: false,
+            notesFile: ""
+          }
+        ];
+
+        return `
+          <header class="px-3.5 py-2.5 border-b border-[var(--zx-line)] bg-[var(--zx-paper)] shrink-0">
+            <div class="flex items-center justify-between">
+              <h2 class="text-[17px] font-bold text-[var(--zx-ink)]">演示文稿</h2>
+              <span class="text-xs text-[var(--zx-muted)]">原生 PDF 预览 · 伴随讲稿</span>
+            </div>
+          </header>
+
+          <div class="zx-scroll flex-1 min-h-0 p-3 space-y-3 bg-[var(--zx-paper)]">
+            ${decks.map(d => `
+              <article class="rounded-2xl border ${d.live ? 'border-[#DFC7BE] bg-[#FBF2EE]' : 'border-[var(--zx-line)] bg-[var(--zx-sheet)]'} p-3 space-y-2.5">
+                <!-- 16:9 Slide Cover Preview -->
+                <div class="rounded-xl border border-[var(--zx-line)] bg-[#F7F3EC] aspect-[16/9] p-3 flex flex-col justify-between relative overflow-hidden">
+                  <div class="flex items-center justify-between">
+                    <span class="px-2 py-0.5 rounded bg-white/90 border border-[var(--zx-line)] text-[11px] font-semibold text-[var(--zx-ink)]">${esc(d.topic)}</span>
+                    ${d.live ? `<span class="px-2 py-0.5 rounded-full bg-[var(--zx-green-wash)] text-[var(--zx-green)] text-[11px] font-bold flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full bg-[var(--zx-green)]"></span>电脑正在播放 · 第 ${state.desktopSlide}/34 页</span>` : `<span class="text-[11px] text-[var(--zx-muted)]">${esc(d.status)}</span>`}
+                  </div>
+                  <div>
+                    <div class="text-[15px] font-bold text-[var(--zx-ink)] leading-snug">${esc(d.title)}</div>
+                    <div class="text-[11px] text-[var(--zx-muted)] mt-0.5">${esc(d.date)} · ${d.hasPdfNotes ? '含 PDF 讲稿附件' : '含内置讲稿'}</div>
+                  </div>
+                </div>
+
+                <div class="flex items-center justify-between gap-2 flex-wrap">
+                  <button type="button" ${liveMode ? `data-action="open-deck-preview" data-title="${esc(d.title)}"` : ''} class="touch-48">
+                    <span class="light-btn-chrome h-9 px-3 text-xs">${ICONS.eye(14)}<span>预览演示 (PDF)</span></span>
+                  </button>
+                  ${d.live ? `
+                    <button type="button" ${liveMode ? 'data-action="open-speaker-from-home"' : ''} class="touch-48">
+                      <span class="primary-red-chrome min-h-[36px] py-1 px-3.5 text-xs">${ICONS.present(14)}<span>同步讲稿</span></span>
+                    </button>
+                  ` : (d.hasPdfNotes ? `
+                    <button type="button" ${liveMode ? 'data-action="open-offline-notes"' : ''} class="touch-48">
+                      <span class="light-btn-chrome soft h-9 px-3 text-xs">${ICONS.filePdf(14)}<span>离线读讲稿 PDF</span></span>
+                    </button>
+                  ` : '')}
+                </div>
+              </article>
+            `).join("")}
+          </div>
+
+          ${renderBottomNav("presentations", liveMode)}
+        `;
+      }
+
+      function renderPhonePaperReader(opts = {}) {
+        const liveMode = opts.live !== false;
+        const paper = opts.paper ?? getActivePaper();
+        const page = paper.currentPage;
+        const pageHls = (paper.highlights || []).filter(h => h.page === page);
+        const selectedHl = pageHls.find(h => h.id === state.selectedHighlightId) || null;
+
+        return `
+          <header class="h-12 px-2 flex items-center justify-between gap-1 border-b border-[var(--zx-line)] bg-[var(--zx-paper)] shrink-0">
+            <div class="flex items-center min-w-0 flex-1">
+              <button type="button" ${liveMode ? 'data-action="back-from-paper"' : ''} class="touch-48" aria-label="返回">
+                <span class="light-btn-chrome icon-only">${ICONS.back(19)}</span>
+              </button>
+              <div class="min-w-0">
+                <div class="text-[14px] font-bold text-[var(--zx-ink)] truncate">${esc(paper.title)}</div>
+                <div class="text-[11px] text-[var(--zx-green)] flex items-center gap-1">
+                  ${paper.offline ? `${ICONS.offlineDone(11)} <span>已离线缓存 · 进度云端已同步</span>` : `<span>在线读取 · 进度自动同步</span>`}
+                </div>
+              </div>
+            </div>
+            <div class="flex items-center shrink-0">
+              <button type="button" ${liveMode ? `data-action="toggle-bookmark" data-id="${paper.id}"` : ''} class="touch-48" aria-label="收藏书签">
+                <span class="light-btn-chrome icon-only ${paper.bookmarked ? 'text-[var(--zx-red)]' : 'text-[var(--zx-muted)]'}">${ICONS.bookmark(17, paper.bookmarked)}</span>
+              </button>
+              <button type="button" ${liveMode ? 'data-action="open-sheet" data-sheet="annotations-list"' : ''} class="touch-48" aria-label="批注列表">
+                <span class="light-btn-chrome soft h-8 px-2 text-xs">${ICONS.note(13)}<span class="tabular-nums">${paper.noteCount}</span></span>
+              </button>
+            </div>
+          </header>
+
+          <div class="zx-scroll flex-1 min-h-0 p-2.5 bg-[var(--zx-canvas)] space-y-2.5">
+            <!-- Native PdfRenderer + PDFium Text Layer Page -->
+            <div class="bg-[var(--zx-sheet)] border border-[#E5E0D6] rounded-xl p-4 shadow-sm space-y-3">
+              <div class="flex items-center justify-between text-[11px] text-[var(--zx-muted)] border-b border-[var(--zx-line)] pb-1.5">
+                <span>PDF 原文 · 原生渲染 + 文字层</span>
+                <span class="tabular-nums">Page ${page} of ${paper.pages}</span>
+              </div>
+              <h4 class="font-bold text-[15px] text-[var(--zx-ink)] leading-snug">3.2 Hierarchical Relation-Aware Modality Gating</h4>
+              <p class="text-[13px] leading-[1.7] text-[var(--zx-ink)]">
+                Given an entity <i>e</i> with structural embedding <i>h</i><sub>s</sub>, textual embedding <i>h</i><sub>t</sub>, and visual embedding <i>h</i><sub>v</sub>, a
+                <span ${liveMode ? 'data-action="quick-highlight-sample"' : ''} class="${pageHls.some(h => h.color === 'yellow') ? 'hl-mark hl-yellow' : 'underline decoration-dotted cursor-pointer'}">
+                  hierarchical two-stage fusion gates visual and textual cues conditioned on the query relation
+                </span>
+                before scoring candidate triples in the unified embedding space.
+              </p>
+
+              <!-- Rectangular Box Mark Simulation (rect field in papers.py) -->
+              <div class="rounded-lg border-2 border-dashed border-[#4A83C0] bg-[#A8CCF5]/20 p-2.5">
+                <div class="text-[11px] font-bold text-[#2F5D8C] mb-1">图 2（区域框选标记 · 蓝色）</div>
+                <div class="h-14 rounded bg-[#F5F7FA] border border-[#D4E2F1] flex items-center justify-around px-3 text-[11px] text-[#355577]">
+                  <span class="px-2 py-1 rounded bg-white border border-[#BFD5EC]">Image + Caption</span>
+                  ${ICONS.arrowRight(13)}
+                  <span class="px-2 py-1 rounded bg-white border border-[#BFD5EC]">Relation Gate</span>
+                  ${ICONS.arrowRight(13)}
+                  <span class="px-2 py-1 rounded bg-white border border-[#BFD5EC]">Triple Score</span>
+                </div>
+              </div>
+
+              <p class="text-[13px] leading-[1.7] text-[var(--zx-ink)]">
+                Empirical analysis across FB15k-237-IMG demonstrates that
+                <span ${liveMode && pageHls[0] ? `data-action="select-hl" data-hl="${pageHls[0].id}"` : ''} class="hl-mark ${pageHls[0] ? 'hl-' + pageHls[0].color : 'hl-rose'}">
+                  ${esc(pageHls[0]?.quote || 'hard negatives sampled from visual-structural boundary prevent shortcut collapse')}
+                </span>
+                when visual attributes are missing or noisy during inference.
+              </p>
+
+              ${selectedHl ? `
+                <div class="rounded-xl border border-[var(--zx-line)] bg-[var(--zx-paper)] p-3 text-xs space-y-1.5">
+                  <div class="flex items-center justify-between">
+                    <span class="font-bold text-[var(--zx-ink)]">已选中批注 · 第 ${selectedHl.page} 页</span>
+                    <button type="button" ${liveMode ? 'data-action="clear-hl"' : ''} class="text-[var(--zx-muted)]">${ICONS.close(14)}</button>
+                  </div>
+                  <div class="text-[var(--zx-muted)] italic">“${esc(selectedHl.quote)}”</div>
+                  <div class="text-[var(--zx-ink)] leading-relaxed">${esc(selectedHl.note)}</div>
+                </div>
+              ` : ""}
+            </div>
+          </div>
+
+          <footer class="px-2.5 py-1 border-t border-[var(--zx-line)] bg-[var(--zx-panel)] flex items-center justify-between gap-1.5 shrink-0">
+            <button type="button" ${liveMode ? 'data-action="paper-prev"' : ''} ${page <= 1 ? 'disabled' : ''} class="touch-48">
+              <span class="light-btn-chrome h-9 px-2.5 text-xs">${ICONS.back(14)}<span>上一页</span></span>
+            </button>
+            <div class="text-center">
+              <div class="text-[13.5px] font-bold text-[var(--zx-ink)] tabular-nums">第 ${page} / ${paper.pages} 页</div>
+            </div>
+            <div class="flex items-center gap-0.5">
+              <button type="button" ${liveMode ? 'data-action="open-sheet" data-sheet="annotation-composer"' : ''} class="touch-48" aria-label="添加高亮或批注">
+                <span class="light-btn-chrome h-9 px-2.5 text-xs text-[var(--zx-red)] border-[var(--zx-wash-line)] bg-[var(--zx-wash)]">${ICONS.highlighter(14)}<span>划词批注</span></span>
+              </button>
+              <button type="button" ${liveMode ? 'data-action="paper-next"' : ''} ${page >= paper.pages ? 'disabled' : ''} class="touch-48">
+                <span class="light-btn-chrome h-9 px-2.5 text-xs"><span>下一页</span>${ICONS.next(14)}</span>
+              </button>
+            </div>
+          </footer>
+        `;
+      }
+
+      function renderPhoneDeckPreview() {
+        return `
+          <header class="h-12 px-2 flex items-center justify-between border-b border-[var(--zx-line)] bg-[var(--zx-paper)] shrink-0">
+            <div class="flex items-center min-w-0">
+              <button type="button" data-action="nav-tab" data-tab="presentations" class="touch-48" aria-label="返回演示列表">
+                <span class="light-btn-chrome icon-only">${ICONS.back(19)}</span>
+              </button>
+              <div class="min-w-0">
+                <div class="text-[14px] font-bold text-[var(--zx-ink)] truncate">${esc(state.deckPreviewTitle)}</div>
+                <div class="text-[11px] text-[var(--zx-muted)]">原生导出 PDF 预览（无 WebView）</div>
+              </div>
+            </div>
+            <button type="button" data-action="open-speaker-from-home" class="touch-48">
+              <span class="primary-red-chrome min-h-[34px] py-1 px-2.5 text-xs">开讲稿</span>
+            </button>
+          </header>
+
+          <div class="zx-scroll flex-1 min-h-0 p-3 bg-[var(--zx-canvas)] flex flex-col justify-center">
+            <div class="rounded-xl border border-[#DFD8CC] bg-white aspect-[16/10] p-4 shadow-sm flex flex-col justify-between">
+              <div class="flex items-center justify-between text-[11px] text-[var(--zx-muted)]">
+                <span>SLIDE ${String(state.deckPreviewPage).padStart(2, "0")} / ${state.deckPreviewTotal}</span>
+                <span>export-pdf · 缓存已就绪</span>
+              </div>
+              <div class="space-y-2">
+                <h4 class="text-[15.5px] font-bold text-[var(--zx-ink)]">${esc(SLIDE_TITLES[state.deckPreviewPage] || "多模态融合架构与消融实验对比")}</h4>
+                <div class="grid grid-cols-3 gap-2 pt-1">
+                  <div class="rounded-lg bg-[#F7F3EC] border border-[var(--zx-line)] p-2 text-[11px] text-[var(--zx-ink)]">输入表示<div class="text-[var(--zx-muted)] mt-0.5">图文先对齐</div></div>
+                  <div class="rounded-lg bg-[#F9ECE8] border border-[#E5BFB6] p-2 text-[11px] text-[var(--zx-red)] font-semibold">关系门控<div class="font-normal mt-0.5">动态分配权重</div></div>
+                  <div class="rounded-lg bg-[#F7F3EC] border border-[var(--zx-line)] p-2 text-[11px] text-[var(--zx-ink)]">推理信号<div class="text-[var(--zx-muted)] mt-0.5">LLaVA 补全</div></div>
+                </div>
+              </div>
+              <div class="text-[11px] text-[var(--zx-muted)] border-t border-[var(--zx-line)] pt-2">本地 PdfRenderer 原生渲染幻灯片导出页</div>
+            </div>
+          </div>
+
+          <footer class="px-3 py-1 border-t border-[var(--zx-line)] bg-[var(--zx-panel)] flex items-center justify-between shrink-0">
+            <button type="button" data-action="deck-prev" ${state.deckPreviewPage <= 1 ? 'disabled' : ''} class="touch-48">
+              <span class="light-btn-chrome h-9 px-3 text-xs">${ICONS.back(14)}<span>上一张</span></span>
+            </button>
+            <span class="text-[14px] font-bold tabular-nums text-[var(--zx-ink)]">第 ${state.deckPreviewPage} / ${state.deckPreviewTotal} 张</span>
+            <button type="button" data-action="deck-next" ${state.deckPreviewPage >= state.deckPreviewTotal ? 'disabled' : ''} class="touch-48">
+              <span class="light-btn-chrome h-9 px-3 text-xs"><span>下一张</span>${ICONS.next(14)}</span>
+            </button>
+          </footer>
+        `;
+      }
+
+      function renderPhoneAccount() {
+        return `
+          <header class="h-12 px-2 flex items-center justify-between border-b border-[var(--zx-line)] bg-[var(--zx-paper)] shrink-0">
+            <div class="flex items-center">
+              <button type="button" data-action="nav-tab" data-tab="home" class="touch-48" aria-label="返回首页">
+                <span class="light-btn-chrome icon-only">${ICONS.back(19)}</span>
+              </button>
+              <span class="text-[16px] font-bold text-[var(--zx-ink)]">账号与离线存储</span>
+            </div>
+          </header>
+
+          <div class="zx-scroll flex-1 min-h-0 p-3.5 space-y-3 bg-[var(--zx-paper)]">
+            <section class="rounded-2xl border border-[var(--zx-line)] bg-[var(--zx-sheet)] p-3.5 space-y-1.5">
+              <div class="text-xs text-[var(--zx-muted)]">当前已登录账号（按账号隔离缓存）</div>
+              <div class="text-[15.5px] font-bold text-[var(--zx-ink)]">sean · 管理员工作区</div>
+              <div class="text-xs text-[var(--zx-muted)] break-all">服务器：https://zhixu.sangyong.site/</div>
+            </section>
+
+            <section class="rounded-2xl border border-[var(--zx-line)] bg-[var(--zx-sheet)] p-3.5 space-y-2.5">
+              <div class="flex items-center justify-between">
+                <span class="text-[14px] font-bold text-[var(--zx-ink)]">本机离线缓存占用</span>
+                <span class="text-xs font-bold tabular-nums text-[var(--zx-red)]">46.8 MB</span>
+              </div>
+              <div class="space-y-1.5 text-xs text-[var(--zx-muted)]">
+                <div class="flex justify-between"><span>手动离线论文（${state.papers.filter(p => p.offline).length} 篇）</span><span class="tabular-nums">38.4 MB</span></div>
+                <div class="flex justify-between"><span>最近打开的讲稿 PDF（自动防断网缓存）</span><span class="tabular-nums">8.4 MB</span></div>
+              </div>
+              <div class="pt-1 border-t border-[var(--zx-line)] flex justify-end">
+                <button type="button" data-action="nav-tab" data-tab="library" class="touch-48">
+                  <span class="light-btn-chrome h-9 px-3 text-xs">${ICONS.trash(13)}<span>管理离线文件</span></span>
+                </button>
+              </div>
+            </section>
+          </div>
+        `;
+      }
+
+      function renderPhoneWeChatShare() {
+        return `
+          <header class="h-12 px-3 flex items-center justify-between bg-[#EDEDED] border-b border-[#DCDCDC] text-[#191919] shrink-0">
+            <div class="flex items-center gap-2">
+              <button type="button" data-action="nav-tab" data-tab="home" class="touch-48 text-[#191919]" aria-label="退出模拟微信">
+                <span class="light-btn-chrome icon-only">${ICONS.back(18)}</span>
+              </button>
+              <span class="text-[15px] font-semibold">组会论文分享群 (微信模拟)</span>
+            </div>
+            <span class="text-[11px] px-2 py-0.5 rounded bg-black/5 text-[#555]">系统分享入口</span>
+          </header>
+
+          <div class="flex-1 min-h-0 bg-[#EDEDED] p-3.5 flex flex-col justify-between">
+            <div class="space-y-3">
+              <div class="flex items-start gap-2.5">
+                <div class="w-8 h-8 rounded-md bg-[#3F688C] text-white text-xs font-bold flex items-center justify-center shrink-0">师</div>
+                <div class="rounded-xl bg-white border border-[#DFDFDF] p-3 max-w-[85%] space-y-2 shadow-sm">
+                  <div class="text-xs text-[#666]">把这篇最新多模态图谱补全论文发你，组会前看看第 6 页消融：</div>
+                  <div class="rounded-lg border border-[#E6E6E6] bg-[#FAFAFA] p-2.5 flex items-center gap-2.5">
+                    <span class="px-1.5 py-1 rounded bg-[#B52E21] text-white text-[10px] font-bold">PDF</span>
+                    <div class="min-w-0">
+                      <div class="text-[12.5px] font-semibold text-[#191919] break-all">HFR-MKGC_Hierarchical_Fusion_Reasoning_with_MLLMs_2026.pdf</div>
+                      <div class="text-[11px] text-[#888]">4.2 MB · 18 页</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Android System Share Sheet Preview -->
+            <div class="rounded-2xl bg-white border border-[#DCDCDC] p-3.5 shadow-lg space-y-3">
+              <div class="w-9 h-1 rounded-full bg-[#D0D0D0] mx-auto"></div>
+              <div class="text-xs font-semibold text-[#555]">通过系统分享打开 PDF</div>
+              <div class="grid grid-cols-4 gap-2 text-center">
+                <button type="button" data-action="trigger-zhixu-import" class="touch-48 flex-col gap-1.5 p-1 rounded-xl bg-[#FDFBF7] border border-[#E5BFB6]">
+                  <span class="w-10 h-10 rounded-xl bg-[#FDFBF7] border border-[var(--zx-line)] flex items-center justify-center">${brandMarkSvg(26)}</span>
+                  <span class="text-[11.5px] font-bold text-[var(--zx-red)]">导入知序</span>
+                </button>
+                <div class="flex flex-col items-center justify-center gap-1.5 opacity-45">
+                  <span class="w-10 h-10 rounded-xl bg-[#F3F4F6] flex items-center justify-center text-[#555]">${ICONS.filePdf(18)}</span>
+                  <span class="text-[11px] text-[#666]">本地查看</span>
+                </div>
+                <div class="flex flex-col items-center justify-center gap-1.5 opacity-45">
+                  <span class="w-10 h-10 rounded-xl bg-[#F3F4F6] flex items-center justify-center text-[#555]">${ICONS.wechatBubble(18)}</span>
+                  <span class="text-[11px] text-[#666]">转发好友</span>
+                </div>
+                <div class="flex flex-col items-center justify-center gap-1.5 opacity-45">
+                  <span class="w-10 h-10 rounded-xl bg-[#F3F4F6] flex items-center justify-center text-[#555]">${ICONS.download(18)}</span>
+                  <span class="text-[11px] text-[#666]">存文件</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      // =========================================================================
+      // 6. BOTTOM SHEETS (SOURCE PICKER, SETTINGS, IMPORT, ANNOTATIONS)
+      // =========================================================================
+      function renderSourcePickerSheet(opts = {}) {
+        const liveMode = opts.live !== false;
+        const selectedId = opts.selectedId ?? state.speakerSourceId;
+        return `
+          <div class="absolute inset-0 z-30 flex flex-col justify-end bg-[#191612]/40">
+            ${liveMode ? '<button type="button" data-action="close-sheet" class="flex-1 w-full bg-transparent border-0 cursor-default" aria-label="关闭来源选择"></button>' : '<div class="flex-1"></div>'}
+            <div class="bg-[var(--zx-paper)] border-t border-[var(--zx-line)] rounded-t-2xl shadow-2xl max-h-[78%] flex flex-col">
+              <div class="pt-2 pb-1 flex justify-center"><span class="w-9 h-1 rounded-full bg-[#CFC8BA]"></span></div>
+              <div class="px-4 pb-2 flex items-center justify-between border-b border-[var(--zx-line)]">
+                <div>
+                  <h3 class="text-[15px] font-bold text-[var(--zx-ink)]">选择讲稿来源</h3>
+                  <p class="text-[11.5px] text-[var(--zx-muted)]">点选即返回阅读 · 系统返回键先关闭面板</p>
+                </div>
+                <button type="button" ${liveMode ? 'data-action="close-sheet"' : ''} class="touch-48" aria-label="关闭面板">
+                  <span class="light-btn-chrome icon-only">${ICONS.close(16)}</span>
+                </button>
+              </div>
+              <div class="zx-scroll p-3 space-y-2">
+                ${SPEAKER_SOURCES.map(src => {
+                  const isSel = src.id === selectedId;
+                  return `
+                    <button type="button" ${liveMode && !src.disabled ? `data-action="pick-source" data-source="${src.id}"` : ''} ${src.disabled ? 'disabled' : ''} class="touch-48 full-w rounded-xl border p-2.5 gap-2.5 items-start ${isSel ? 'bg-[var(--zx-wash)] border-[var(--zx-wash-line)]' : 'bg-[var(--zx-panel)] border-transparent'}">
+                      <span class="px-1.5 py-0.5 mt-0.5 rounded border text-[10.5px] font-bold shrink-0 ${src.format === 'pdf' ? 'border-[#E5C5BD] text-[var(--zx-red)] bg-white' : 'border-[var(--zx-line)] text-[var(--zx-muted)] bg-white'}">${src.tag}</span>
+                      <span class="min-w-0 flex-1">
+                        <span class="block text-[13.5px] font-semibold text-[var(--zx-ink)] leading-snug break-all">${esc(src.name)}</span>
+                        <span class="block text-[11.5px] text-[var(--zx-muted)] mt-0.5 leading-snug">${esc(src.detail)}</span>
+                      </span>
+                      ${isSel ? `
+                        <span class="flex items-center gap-1 text-[var(--zx-red)] text-xs font-bold shrink-0 mt-0.5">
+                          ${ICONS.check(15)}
+                          <span>当前</span>
+                        </span>
+                      ` : ""}
+                    </button>
+                  `;
+                }).join("")}
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderSpeakerSettingsSheet() {
+        const src = currentSource();
+        const isPdf = src.format === "pdf";
+        return `
+          <div class="absolute inset-0 z-30 flex flex-col justify-end bg-[#191612]/40">
+            <button type="button" data-action="close-sheet" class="flex-1 w-full bg-transparent border-0 cursor-default" aria-label="关闭设置"></button>
+            <div class="bg-[var(--zx-paper)] border-t border-[var(--zx-line)] rounded-t-2xl p-4 space-y-3.5 shadow-2xl">
+              <div class="flex items-center justify-between">
+                <h3 class="text-[15px] font-bold text-[var(--zx-ink)]">讲稿阅读设置</h3>
+                <button type="button" data-action="close-sheet" class="touch-48" aria-label="关闭设置">
+                  <span class="light-btn-chrome icon-only">${ICONS.close(16)}</span>
+                </button>
+              </div>
+              ${isPdf ? `
+                <div class="rounded-xl bg-[var(--zx-panel)] p-3 space-y-2">
+                  <div class="flex items-center justify-between text-xs">
+                    <span class="font-semibold text-[var(--zx-ink)]">PDF 缩放比例（支持双指缩放，不触发收栏）</span>
+                    <span class="font-bold tabular-nums text-[var(--zx-red)]">${state.speakerZoom}%</span>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <button type="button" data-action="zoom-step" data-delta="-20" class="touch-48">
+                      <span class="light-btn-chrome h-9 px-3 text-xs">${ICONS.minus(14)} <span>缩小</span></span>
+                    </button>
+                    <div class="flex-1 text-center text-xs text-[var(--zx-muted)] tabular-nums">100% – 180%</div>
+                    <button type="button" data-action="zoom-step" data-delta="20" class="touch-48">
+                      <span class="light-btn-chrome h-9 px-3 text-xs">${ICONS.plus(14)} <span>放大</span></span>
+                    </button>
+                  </div>
+                </div>
+              ` : `
+                <div class="rounded-xl bg-[var(--zx-panel)] p-3 space-y-2">
+                  <div class="flex items-center justify-between text-xs">
+                    <span class="font-semibold text-[var(--zx-ink)]">内置讲稿正文字号</span>
+                    <span class="font-bold tabular-nums text-[var(--zx-red)]">${state.speakerBuiltinFont}sp</span>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <button type="button" data-action="font-step" data-delta="-1" class="touch-48">
+                      <span class="light-btn-chrome h-9 px-3 text-xs">A- 减小</span>
+                    </button>
+                    <div class="flex-1 text-center text-xs text-[var(--zx-muted)]">推荐 18–20sp</div>
+                    <button type="button" data-action="font-step" data-delta="1" class="touch-48">
+                      <span class="light-btn-chrome h-9 px-3 text-xs">A+ 增大</span>
+                    </button>
+                  </div>
+                </div>
+              `}
+              <div class="text-xs text-[var(--zx-muted)]">底栏仅保留上一页、主次页码与下一页，确保台上单手稳健翻阅。</div>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderShareImportSheet(opts = {}) {
+        const liveMode = opts.live !== false;
+        const isDup = opts.duplicate ?? state.duplicateSimulation;
+        const titleVal = opts.title ?? state.importTitle;
+        const catVal = opts.category ?? state.importCategory;
+        const offlineChecked = opts.offline ?? state.importOffline;
+        const cats = ["多模态图谱", "负采样对比", "大语言模型推理", "未分类"];
+
+        return `
+          <div class="absolute inset-0 z-30 flex flex-col justify-end bg-[#191612]/40">
+            ${liveMode ? '<button type="button" data-action="close-sheet" class="flex-1 w-full bg-transparent border-0 cursor-default" aria-label="取消导入"></button>' : '<div class="flex-1"></div>'}
+            <div class="bg-[var(--zx-paper)] border-t border-[var(--zx-line)] rounded-t-2xl p-4 space-y-3 shadow-2xl">
+              <div class="w-9 h-1 rounded-full bg-[#CFC8BA] mx-auto"></div>
+              <div class="flex items-center justify-between">
+                <div>
+                  <h3 class="text-[15.5px] font-bold text-[var(--zx-ink)]">导入 PDF 到知序资料库</h3>
+                  <p class="text-xs text-[var(--zx-muted)]">来自微信系统分享 · 4.2 MB · 18 页</p>
+                </div>
+                <button type="button" ${liveMode ? 'data-action="close-sheet"' : ''} class="touch-48" aria-label="关闭导入面板">
+                  <span class="light-btn-chrome icon-only">${ICONS.close(16)}</span>
+                </button>
+              </div>
+
+              ${isDup ? `
+                <div class="rounded-xl border border-[#DFC7BE] bg-[var(--zx-wash)] p-2.5 text-xs text-[var(--zx-red)] flex items-start gap-2">
+                  <span class="mt-0.5">${ICONS.checkCircle(15)}</span>
+                  <div>
+                    <div class="font-bold">检测到相同 PDF（SHA-256 去重命中）</div>
+                    <div class="mt-0.5 text-[var(--zx-ink)]">资料库已存在此原文，点主按钮可直接接着上次位置阅读，不重复占用空间。</div>
+                  </div>
+                </div>
+              ` : ""}
+
+              <div class="space-y-1">
+                <label class="text-xs font-semibold text-[var(--zx-muted)]">论文显示标题（支持导入时改名）</label>
+                <textarea ${liveMode ? 'id="share-title-input"' : ''} rows="2" class="w-full rounded-xl border border-[var(--zx-btn-line)] bg-white px-3 py-2 text-[13px] font-semibold text-[var(--zx-ink)] leading-snug outline-none">${esc(titleVal)}</textarea>
+              </div>
+
+              <div class="space-y-1.5">
+                <div class="text-xs font-semibold text-[var(--zx-muted)]">归档分类</div>
+                <div class="flex flex-wrap gap-1.5">
+                  ${cats.map(c => `
+                    <button type="button" ${liveMode ? `data-action="pick-import-cat" data-cat="${esc(c)}"` : ''} class="px-2.5 py-1.5 rounded-lg text-xs font-semibold border ${catVal === c ? 'bg-[var(--zx-wash)] border-[var(--zx-wash-line)] text-[var(--zx-red)]' : 'bg-[var(--zx-panel)] border-transparent text-[var(--zx-muted)]'}">${c}</button>
+                  `).join("")}
+                </div>
+              </div>
+
+              <button type="button" ${liveMode ? 'data-action="toggle-import-offline"' : ''} class="touch-48 full-w rounded-xl bg-[var(--zx-panel)] px-3 py-2">
+                <span class="flex items-center gap-2 text-xs font-semibold text-[var(--zx-ink)]">
+                  ${ICONS.download(14)}
+                  <span>导入后立即缓存离线（出门随时可读）</span>
+                </span>
+                <span class="w-9 h-5 rounded-full p-0.5 transition-colors ${offlineChecked ? 'bg-[var(--zx-green)]' : 'bg-[#C8C0B2]'} flex items-center ${offlineChecked ? 'justify-end' : 'justify-start'}">
+                  <span class="w-4 h-4 rounded-full bg-white shadow-sm"></span>
+                </span>
+              </button>
+
+              <div class="flex items-center justify-between gap-2 pt-1">
+                <button type="button" ${liveMode ? 'data-action="confirm-import" data-open="false"' : ''} class="touch-48">
+                  <span class="light-btn-chrome px-3">仅加入资料库</span>
+                </button>
+                <button type="button" ${liveMode ? 'data-action="confirm-import" data-open="true"' : ''} class="touch-48 flex-1 justify-end">
+                  <span class="primary-red-chrome w-full justify-center">${isDup ? '打开已有论文' : '导入并开始阅读'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderAnnotationComposerSheet() {
+        const colors = [
+          { id: "yellow", label: "琥珀黄", hex: "#F6DC73" },
+          { id: "blue", label: "天青蓝", hex: "#A8CCF5" },
+          { id: "rose", label: "绯红", hex: "#F2B4BC" }
+        ];
+        return `
+          <div class="absolute inset-0 z-30 flex flex-col justify-end bg-[#191612]/40">
+            <button type="button" data-action="close-sheet" class="flex-1 w-full bg-transparent border-0 cursor-default" aria-label="关闭批注"></button>
+            <div class="bg-[var(--zx-paper)] border-t border-[var(--zx-line)] rounded-t-2xl p-4 space-y-3 shadow-2xl">
+              <div class="flex items-center justify-between">
+                <h3 class="text-[15px] font-bold text-[var(--zx-ink)]">新建高亮与批注</h3>
+                <button type="button" data-action="close-sheet" class="touch-48" aria-label="关闭">
+                  <span class="light-btn-chrome icon-only">${ICONS.close(16)}</span>
+                </button>
+              </div>
+              <div class="flex gap-1.5">
+                ${[
+                  { id: "highlight", label: "划词高亮" },
+                  { id: "rect", label: "区域框选" },
+                  { id: "page", label: "页级笔记" }
+                ].map(m => `
+                  <button type="button" data-action="composer-mode" data-mode="${m.id}" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold border ${state.composerMode === m.id ? 'bg-[var(--zx-wash)] border-[var(--zx-wash-line)] text-[var(--zx-red)]' : 'bg-[var(--zx-panel)] border-transparent text-[var(--zx-muted)]'}">${m.label}</button>
+                `).join("")}
+              </div>
+              ${state.composerMode === "highlight" ? `
+                <div class="rounded-lg bg-[var(--zx-panel)] p-2.5 text-xs text-[var(--zx-muted)] italic">
+                  选中原文：“${esc(state.composerQuote)}”
+                </div>
+              ` : ""}
+              <div class="flex items-center gap-2">
+                <span class="text-xs text-[var(--zx-muted)]">标记颜色：</span>
+                ${colors.map(c => `
+                  <button type="button" data-action="composer-color" data-color="${c.id}" class="px-2.5 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 border ${state.composerColor === c.id ? 'border-[var(--zx-ink)] bg-white' : 'border-transparent bg-[var(--zx-panel)]'}">
+                    <span class="w-3 h-3 rounded-full border border-black/15" style="background:${c.hex};"></span>
+                    <span>${c.label}</span>
+                  </button>
+                `).join("")}
+              </div>
+              <div class="space-y-1">
+                <label class="text-xs text-[var(--zx-muted)]">${state.composerMode === 'highlight' ? '批注内容（同步网页端必填项）' : '笔记内容'}</label>
+                <textarea id="composer-note-input" rows="2" placeholder="输入简短想法，例如：关系门控消融关键结论…" class="w-full rounded-xl border border-[var(--zx-btn-line)] bg-white px-3 py-2 text-[13px] text-[var(--zx-ink)] outline-none">${esc(state.composerNote)}</textarea>
+              </div>
+              <div class="flex justify-end">
+                <button type="button" data-action="save-annotation" class="touch-48 w-full">
+                  <span class="primary-red-chrome w-full justify-center">保存并同步到账号</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderAnnotationsListSheet() {
+        const paper = getActivePaper();
+        const hls = paper.highlights || [];
+        return `
+          <div class="absolute inset-0 z-30 flex flex-col justify-end bg-[#191612]/40">
+            <button type="button" data-action="close-sheet" class="flex-1 w-full bg-transparent border-0 cursor-default" aria-label="关闭列表"></button>
+            <div class="bg-[var(--zx-paper)] border-t border-[var(--zx-line)] rounded-t-2xl p-4 space-y-2.5 shadow-2xl max-h-[68%] flex flex-col">
+              <div class="flex items-center justify-between">
+                <h3 class="text-[15px] font-bold text-[var(--zx-ink)]">本篇个人批注（${paper.noteCount}）</h3>
+                <button type="button" data-action="close-sheet" class="touch-48" aria-label="关闭">
+                  <span class="light-btn-chrome icon-only">${ICONS.close(16)}</span>
+                </button>
+              </div>
+              <div class="zx-scroll space-y-2">
+                ${hls.length ? hls.map(h => `
+                  <div class="rounded-xl border border-[var(--zx-line)] bg-[var(--zx-sheet)] p-2.5 text-xs space-y-1">
+                    <div class="flex items-center justify-between text-[var(--zx-muted)]">
+                      <span class="font-bold text-[var(--zx-ink)]">第 ${h.page} 页</span>
+                      <span class="px-1.5 py-0.5 rounded hl-${h.color} text-[10px] font-semibold text-[var(--zx-ink)]">${h.color === 'yellow' ? '琥珀黄' : h.color === 'blue' ? '天青蓝' : '绯红'}</span>
+                    </div>
+                    ${h.quote ? `<div class="text-[var(--zx-muted)] italic">“${esc(h.quote)}”</div>` : ""}
+                    <div class="text-[var(--zx-ink)] leading-relaxed">${esc(h.note)}</div>
+                  </div>
+                `).join("") : `<div class="text-xs text-[var(--zx-muted)] py-4 text-center">暂无高亮或页级批注，点击底部「划词批注」可新建。</div>`}
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      // =========================================================================
+      // 7. SHELL WRAPPER FOR PHONE CHASSIS
+      // =========================================================================
+      function wrapPhone(innerHtml, opts = {}) {
+        const wClass = state.screenWidth === "360" ? "w-360" : "w-390";
+        const compactClass = opts.compact ? "compact-preview" : "";
+        const timeStr = opts.time || "20:16";
+        return `
+          <div class="phone-chassis ${wClass}">
+            <div class="phone-screen zx-phone ${compactClass}">
+              <div class="status-bar">
+                <span>${timeStr}</span>
+                <span class="flex items-center gap-1.5 text-[10.5px] font-medium text-[var(--zx-muted)]">
+                  <span>5G</span>
+                  <span class="w-4 h-2.5 rounded-[3px] border border-[var(--zx-ink)] p-[1px] flex items-center"><span class="w-2.5 h-full bg-[var(--zx-ink)] rounded-[1px]"></span></span>
+                </span>
+              </div>
+              ${innerHtml}
+              <div class="gesture-bar ${opts.paperGestureBg ? 'paper-bg' : ''}"><span class="gesture-pill"></span></div>
+            </div>
+          </div>
+        `;
+      }
+
+      // =========================================================================
+      // 8. FOUR TOP-LEVEL STUDIO VIEWS
+      // =========================================================================
+      function renderLivePhone() {
+        let content = "";
+        let paperGestureBg = false;
+        if (state.phoneRoute === "home") { content = renderPhoneHome(); paperGestureBg = true; }
+        else if (state.phoneRoute === "library") { content = renderPhoneLibrary(); paperGestureBg = true; }
+        else if (state.phoneRoute === "presentations") { content = renderPhonePresentations(); paperGestureBg = true; }
+        else if (state.phoneRoute === "speaker") { content = renderPhoneSpeaker({ live: true }); }
+        else if (state.phoneRoute === "paper") { content = renderPhonePaperReader({ live: true }); }
+        else if (state.phoneRoute === "deck-preview") { content = renderPhoneDeckPreview(); }
+        else if (state.phoneRoute === "account") { content = renderPhoneAccount(); paperGestureBg = true; }
+        else if (state.phoneRoute === "wechat") { content = renderPhoneWeChatShare(); paperGestureBg = true; }
+
+        let sheet = "";
+        if (state.activeSheet === "source-picker") sheet = renderSourcePickerSheet({ live: true });
+        else if (state.activeSheet === "speaker-settings") sheet = renderSpeakerSettingsSheet();
+        else if (state.activeSheet === "share-import") sheet = renderShareImportSheet({ live: true });
+        else if (state.activeSheet === "annotation-composer") sheet = renderAnnotationComposerSheet();
+        else if (state.activeSheet === "annotations-list") sheet = renderAnnotationsListSheet();
+
+        return wrapPhone(`<div class="relative flex-1 min-h-0 flex flex-col">${content}${sheet}</div>`, { paperGestureBg });
+      }
+
+      function renderTabPrototype() {
+        const comp = speakerComputedState();
+        const isFlow1 = state.flow === "flow1";
+        const f1Done = Object.values(state.f1Checks).filter(Boolean).length;
+        const f2Done = Object.values(state.f2Checks).filter(Boolean).length;
+
+        return `
+          <div class="space-y-4">
+            <!-- Flow Switcher Bar -->
+            <div class="flex flex-wrap items-center justify-between gap-3 p-3 rounded-2xl bg-[var(--card)] border border-[var(--border)]">
+              <div class="flex flex-wrap items-center gap-2">
+                <button type="button" data-action="switch-flow" data-flow="flow1" class="px-3.5 py-2 rounded-xl text-xs font-semibold border transition-colors ${isFlow1 ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent' : 'bg-[var(--content)] text-[var(--foreground)] border-[var(--border)]'} inline-flex items-center gap-1.5">
+                  <span>连续流程一：打开 App</span>${ICONS.arrowRight(13)}<span>同步电脑讲稿 (${f1Done}/5)</span>
+                </button>
+                <button type="button" data-action="switch-flow" data-flow="flow2" class="px-3.5 py-2 rounded-xl text-xs font-semibold border transition-colors ${!isFlow1 ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent' : 'bg-[var(--content)] text-[var(--foreground)] border-[var(--border)]'} inline-flex items-center gap-1.5">
+                  <span>连续流程二：微信分享 PDF</span>${ICONS.arrowRight(13)}<span>阅读批注</span>${ICONS.arrowRight(13)}<span>首页接着读 (${f2Done}/4)</span>
+                </button>
+              </div>
+              <div class="text-xs text-[var(--muted-foreground)]">提示：手机屏幕内所有按钮、滚动、底栏与面板均可直接点击交互</div>
+            </div>
+
+            <div class="grid grid-cols-1 xl:grid-cols-[auto_minmax(320px,1fr)] gap-6 items-start">
+              <!-- Live Android Phone -->
+              <div class="flex flex-col items-center gap-2">
+                ${renderLivePhone()}
+                <div class="text-xs text-[var(--muted-foreground)] tabular-nums">
+                  当前路由：<span class="font-mono text-[var(--foreground)]">${state.phoneRoute}${state.activeSheet ? ' + ' + state.activeSheet : ''}</span>
+                  · 模拟屏幕宽 ${state.screenWidth}dp · 系统字号 ${state.fontScale === '1.26' ? '1.3x' : '1.0x'}
+                </div>
+              </div>
+
+              <!-- Context-Aware Interactive Control & Diagnostic Panel -->
+              <div class="space-y-4">
+                ${isFlow1 ? `
+                  <!-- Desktop Presenter Remote -->
+                  <section class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-4 space-y-3.5">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 class="text-sm font-bold text-[var(--foreground)]">电脑放映与同步模拟器</h3>
+                        <p class="text-xs text-[var(--muted-foreground)] mt-0.5">演示第 1–3 张共用 PDF 第 1 页，第 4 张切到 PDF 第 2 页，第 12 张故意留空</p>
+                      </div>
+                      <button type="button" data-action="run-walkthrough" class="px-3.5 py-2 rounded-xl text-xs font-semibold bg-[#992B1D] text-white hover:brightness-110 transition flex items-center gap-1.5">
+                        ${state.walkthroughRunning ? ICONS.pause(14) : ICONS.play(14)}
+                        <span>${state.walkthroughRunning ? '停止自动演练' : '一键演练 第 1 至 4 页保位与回位'}</span>
+                      </button>
+                    </div>
+
+                    ${state.walkthroughNote ? `
+                      <div class="rounded-xl bg-[var(--content)] border border-[var(--border)] px-3 py-2 text-xs text-[var(--foreground)] font-medium">
+                        自动演练解说：${esc(state.walkthroughNote)}
+                      </div>
+                    ` : ""}
+
+                    <div class="space-y-2">
+                      <div class="text-xs font-semibold text-[var(--muted-foreground)]">电脑投影当前页（点击翻页测试手机同步行为）：</div>
+                      <div class="flex flex-wrap gap-1.5">
+                        ${[1, 2, 3, 4, 5, 8, 12].map(n => {
+                          const p = mappedPdfForSlide(n);
+                          const isCur = state.desktopSlide === n;
+                          return `
+                            <button type="button" data-action="desktop-slide" data-slide="${n}" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold tabular-nums border ${isCur ? 'bg-[#992B1D] text-white border-[#992B1D]' : 'bg-[var(--content)] text-[var(--foreground)] border-[var(--border)]'}">
+                              第 ${n} 张 (${p ? 'PDF p.' + p : '未关联'})
+                            </button>
+                          `;
+                        }).join("")}
+                      </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                      <div class="rounded-xl bg-[var(--content)] border border-[var(--border)] p-3 space-y-2">
+                        <div class="text-xs font-semibold text-[var(--muted-foreground)]">连接与演示状态</div>
+                        <div class="flex flex-wrap gap-1.5">
+                          <button type="button" data-action="set-conn" data-mode="online" class="px-2.5 py-1 rounded-lg text-xs font-semibold border ${state.desktopLive && state.desktopOnline && !state.desktopEnded ? 'bg-[#2E6F4E] text-white border-transparent' : 'bg-[var(--card)] border-[var(--border)]'}">在线同步</button>
+                          <button type="button" data-action="set-conn" data-mode="paused" class="px-2.5 py-1 rounded-lg text-xs font-semibold border ${!state.desktopOnline && !state.desktopEnded ? 'bg-[#8D4A10] text-white border-transparent' : 'bg-[var(--card)] border-[var(--border)]'}">断线暂停</button>
+                          <button type="button" data-action="set-conn" data-mode="ended" class="px-2.5 py-1 rounded-lg text-xs font-semibold border ${state.desktopEnded ? 'bg-[#6E675C] text-white border-transparent' : 'bg-[var(--card)] border-[var(--border)]'}">结束演示</button>
+                        </div>
+                      </div>
+
+                      <div class="rounded-xl bg-[var(--content)] border border-[var(--border)] p-3 space-y-2">
+                        <div class="flex items-center justify-between text-xs">
+                          <span class="font-semibold text-[var(--muted-foreground)]">双指缩放与中段定位快捷测试</span>
+                          <span class="font-bold tabular-nums text-[var(--foreground)]">${state.speakerZoom}%</span>
+                        </div>
+                        <input id="zoom-slider" type="range" min="100" max="180" step="10" value="${state.speakerZoom}" class="w-full accent-[#992B1D]" />
+                        <div class="flex gap-1.5">
+                          <button type="button" data-action="scroll-mid" class="px-2 py-1 rounded-lg text-xs bg-[var(--card)] border border-[var(--border)]">滑到正文中间 (190px)</button>
+                          <button type="button" data-action="scroll-top" class="px-2 py-1 rounded-lg text-xs bg-[var(--card)] border border-[var(--border)]">回到页首</button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <!-- Live Diagnostic Telemetry -->
+                    <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1 text-xs">
+                      <div class="rounded-lg bg-[var(--content)] px-3 py-2 border border-[var(--border)]">
+                        <div class="text-[var(--muted-foreground)]">电脑页 / 手机页</div>
+                        <div class="font-bold tabular-nums mt-0.5">第 ${state.desktopSlide} 张 / 第 ${state.speakerLocalSlide} 张</div>
+                      </div>
+                      <div class="rounded-lg bg-[var(--content)] px-3 py-2 border border-[var(--border)]">
+                        <div class="text-[var(--muted-foreground)]">映射 PDF 页与缩放</div>
+                        <div class="font-bold tabular-nums mt-0.5">PDF ${state.speakerDocPage} / 12 · ${state.speakerZoom}%</div>
+                      </div>
+                      <div class="rounded-lg bg-[var(--content)] px-3 py-2 border border-[var(--border)]">
+                        <div class="text-[var(--muted-foreground)]">阅读位置 / 辅助栏</div>
+                        <div class="font-bold tabular-nums mt-0.5">scroll ${Math.round(state.speakerScrollTop)}px · ${state.speakerAuxCollapsed ? '已收起(+90dp)' : '已展开'}</div>
+                      </div>
+                    </div>
+                  </section>
+
+                  <!-- Verification Steps for Flow 1 -->
+                  <section class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-4 space-y-2.5">
+                    <div class="flex items-center justify-between">
+                      <h3 class="text-sm font-bold text-[var(--foreground)]">流程一交互核验清单（操作手机或上方模拟器自动勾选）</h3>
+                      <button type="button" data-action="reset-flow1" class="text-xs text-[var(--muted-foreground)] underline">重置到首页</button>
+                    </div>
+                    <ul class="space-y-1.5 text-xs">
+                      ${[
+                        [state.f1Checks.openedFromHome, "1. 在手机「首页」一键点击「查看讲稿」进入手机讲稿页"],
+                        [state.f1Checks.samePageKeptScroll, "2. 在手机把第 1 页讲稿往下滑到中间，再切电脑第 2/3 张：仅更新页码，缩放与 scrollTop 纹丝不动"],
+                        [state.f1Checks.switchedToPage2, "3. 电脑切到第 4 张时：手机自动切到 PDF 第 2 页并回到页首"],
+                        [state.f1Checks.collapsedAndExpanded, "4. 向上滑动讲稿收起同步栏与来源栏（净多出 +90dp 正文空间），下滑或点箭头恢复"],
+                        [state.f1Checks.detachedAndResumed, "5. 在手机点「下一页」独立翻看，再用单手点击右下角悬浮红胶囊「回到电脑第 N 页」"]
+                      ].map(([done, label]) => `
+                        <li class="flex items-center gap-2 py-1 px-2 rounded-lg ${done ? 'bg-[#2E6F4E]/10 text-[#2E6F4E] font-semibold' : 'text-[var(--muted-foreground)]'}">
+                          <span>${done ? ICONS.checkCircle(15) : '<span class="inline-block w-3.5 h-3.5 rounded-full border border-current"></span>'}</span>
+                          <span>${label}</span>
+                        </li>
+                      `).join("")}
+                    </ul>
+                  </section>
+                ` : `
+                  <!-- Flow 2 Control & Guidance Panel -->
+                  <section class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-4 space-y-3.5">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 class="text-sm font-bold text-[var(--foreground)] inline-flex items-center gap-1.5"><span>微信分享 PDF</span>${ICONS.arrowRight(13)}<span>阅读批注</span>${ICONS.arrowRight(13)}<span>首页接着读</span></h3>
+                        <p class="text-xs text-[var(--muted-foreground)] mt-0.5">完整验证系统分享接收、改名分类、去重、原生 PdfRenderer + 三色划词批注与云端进度恢复</p>
+                      </div>
+                      <button type="button" data-action="open-wechat-demo" class="px-3.5 py-2 rounded-xl text-xs font-semibold bg-[#992B1D] text-white hover:brightness-110 transition">
+                        回到微信分享起点
+                      </button>
+                    </div>
+
+                    <div class="rounded-xl bg-[var(--content)] border border-[var(--border)] p-3 flex items-center justify-between gap-3">
+                      <div class="text-xs">
+                        <div class="font-semibold text-[var(--foreground)]">模拟资料库已存在同 SHA-256 文件</div>
+                        <div class="text-[var(--muted-foreground)] mt-0.5">开启后，导入面板会展示去重命中提示并直达已有论文</div>
+                      </div>
+                      <button type="button" data-action="toggle-dup-sim" class="px-3 py-1.5 rounded-lg text-xs font-semibold border ${state.duplicateSimulation ? 'bg-[#992B1D] text-white border-transparent' : 'bg-[var(--card)] border-[var(--border)]'}">
+                        ${state.duplicateSimulation ? '已开启去重模拟' : '未开启（模拟新导入）'}
+                      </button>
+                    </div>
+
+                    <ul class="space-y-1.5 text-xs">
+                      ${[
+                        [state.f2Checks.sharedFromWeChat, "1. 在模拟微信页面点击系统分享面板中的「导入知序」"],
+                        [state.f2Checks.importedPaper, "2. 在「导入论文」底部面板确认长标题、选分类与离线开关，点「导入并开始阅读」"],
+                        [state.f2Checks.readAndAnnotated, "3. 在原生论文阅读页翻页、切换书签或点「划词批注」添加一条三色高亮笔记"],
+                        [state.f2Checks.resumedFromHome, "4. 返回「首页」查看「继续阅读」卡片已更新至最新页码与离线状态"]
+                      ].map(([done, label]) => `
+                        <li class="flex items-center gap-2 py-1 px-2 rounded-lg ${done ? 'bg-[#2E6F4E]/10 text-[#2E6F4E] font-semibold' : 'text-[var(--muted-foreground)]'}">
+                          <span>${done ? ICONS.checkCircle(15) : '<span class="inline-block w-3.5 h-3.5 rounded-full border border-current"></span>'}</span>
+                          <span>${label}</span>
+                        </li>
+                      `).join("")}
+                    </ul>
+                  </section>
+                `}
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderTabThreeScreens() {
+        return `
+          <div class="space-y-8">
+            <!-- Section 1: Home Dual State -->
+            <section class="space-y-3">
+              <div class="flex flex-wrap items-baseline justify-between gap-2">
+                <div>
+                  <h2 class="text-base font-bold text-[var(--foreground)]">1. 首页双态对比（同一套布局）</h2>
+                  <p class="text-xs text-[var(--muted-foreground)]">有活跃演示时顶部出现实时演示卡片（唯一红色主操作「查看讲稿」）；平时无演示时「继续阅读」自动占据首位。</p>
+                </div>
+              </div>
+              <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 justify-items-center">
+                <div class="flex flex-col items-center gap-2">
+                  <div class="text-xs font-semibold text-[var(--foreground)]">状态 A：电脑正在演示（一键打开讲稿）</div>
+                  ${wrapPhone(renderPhoneHome({ live: false, hasLiveDemo: true, desktopSlide: 3, topPaper: state.papers[0] }), { compact: true, paperGestureBg: true })}
+                </div>
+                <div class="flex flex-col items-center gap-2">
+                  <div class="text-xs font-semibold text-[var(--foreground)]">状态 B：平时打开（继续阅读置顶）</div>
+                  ${wrapPhone(renderPhoneHome({ live: false, hasLiveDemo: false, topPaper: state.papers[0] }), { compact: true, paperGestureBg: true })}
+                </div>
+              </div>
+            </section>
+
+            <!-- Section 2: Speaker Reader 3 States + Space Gain Callout -->
+            <section class="space-y-3 pt-4 border-t border-[var(--border)]">
+              <div>
+                <h2 class="text-base font-bold text-[var(--foreground)]">2. 讲稿阅读页关键状态（34 页演示 + 12 页中文 PDF）</h2>
+                <p class="text-xs text-[var(--muted-foreground)]">底栏已精简，只留轻量化上一页/下一页和主次分明的「演示 3 / 34」+「PDF 1 / 12」；上滑收起辅助栏可净增 +90dp 正文空间。</p>
+              </div>
+              <div class="grid grid-cols-1 xl:grid-cols-3 gap-6 justify-items-center">
+                <div class="flex flex-col items-center gap-2">
+                  <div class="text-xs font-semibold text-[var(--foreground)]">状态 A：跟随电脑 · 辅助栏展开态</div>
+                  ${wrapPhone(renderPhoneSpeaker({ live: false, slide: 3, desktopSlide: 3, docPage: 1, sourceId: "pdf-mapped", collapsed: false, following: true, independent: false }), { compact: true })}
+                </div>
+                <div class="flex flex-col items-center gap-2">
+                  <div class="text-xs font-semibold text-[#2E6F4E]">状态 B：上滑收起辅助栏（正文净增 +90dp / +16.2%）</div>
+                  ${wrapPhone(renderPhoneSpeaker({ live: false, slide: 3, desktopSlide: 3, docPage: 1, sourceId: "pdf-mapped", collapsed: true, following: true, independent: false }), { compact: true })}
+                  <div class="rounded-xl bg-[var(--card)] border border-[var(--border)] p-3 text-xs text-[var(--muted-foreground)] max-w-[380px] space-y-1">
+                    <div class="font-bold text-[var(--foreground)]">正文空间定量对比（基于 772dp 标准视口）</div>
+                    <div>• 展开态阅读视口高度：<span class="font-mono text-[var(--foreground)]">554dp</span>（扣除顶部 48dp + 辅助 90dp + 底栏 58dp）</div>
+                    <div>• 收起态阅读视口高度：<span class="font-mono text-[#2E6F4E] font-bold">644dp（净多出 +90dp / +16.2%）</span></div>
+                    <div>• 18–20sp 中文讲稿可多同屏显示 <strong class="text-[var(--foreground)]">4–5 行正文</strong>，且顶部保留箭头可随时点开</div>
+                  </div>
+                </div>
+                <div class="flex flex-col items-center gap-2">
+                  <div class="text-xs font-semibold text-[#992B1D]">状态 C：独立翻看 + 收栏态右下角单手「回到电脑第 8 页」</div>
+                  ${wrapPhone(renderPhoneSpeaker({ live: false, slide: 5, desktopSlide: 8, docPage: 2, sourceId: "pdf-mapped", collapsed: true, following: false, independent: false, forceFab: true }), { compact: true })}
+                </div>
+              </div>
+
+              <!-- Compact Inline Banner Callouts: Dismissible Unmapped + Offline Paused -->
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+                <div class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-3.5 space-y-2">
+                  <div class="text-xs font-bold text-[var(--foreground)]">异常态横条 1：未关联页码（可单手关闭，下方正文照常阅读）</div>
+                  <div class="zx-phone rounded-xl overflow-hidden border border-[#EDD7CC]">
+                    <div class="flex items-center justify-between gap-2 px-3.5 py-0.5 bg-[var(--zx-wash)] text-[var(--zx-red)] text-xs">
+                      <span class="flex items-center gap-1.5 py-1.5">${ICONS.alert(14)} <span>未关联页码 · 仍可继续独立阅读此 PDF</span></span>
+                      <button type="button" class="touch-48 text-[var(--zx-red)]"><span class="light-btn-chrome icon-only">${ICONS.close(15)}</span></button>
+                    </div>
+                  </div>
+                </div>
+                <div class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-3.5 space-y-2">
+                  <div class="text-xs font-bold text-[var(--foreground)]">异常态横条 2：断线保护（同步已暂停，保留本地缓存页面）</div>
+                  <div class="zx-phone rounded-xl overflow-hidden border border-[#EAD9C5]">
+                    <div class="flex items-center gap-2 px-3.5 py-2.5 bg-[var(--zx-amber-wash)] text-[var(--zx-amber)] text-xs">
+                      ${ICONS.wifiOff(14)} <span>同步已暂停 · 电脑断线或锁屏重连后将自动追回电脑当前页</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- Section 3: Source Switcher & Built-in Notes -->
+            <section class="space-y-3 pt-4 border-t border-[var(--border)]">
+              <div>
+                <h2 class="text-base font-bold text-[var(--foreground)]">3. 切换讲稿来源底部面板 & 稿件内置讲稿</h2>
+                <p class="text-xs text-[var(--muted-foreground)]">展示真实长中文文件名两行折行、线性勾选 +「当前」双重标识，以及非 PDF 格式在面板内的诚实提示。</p>
+              </div>
+              <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 justify-items-center">
+                <div class="flex flex-col items-center gap-2">
+                  <div class="text-xs font-semibold text-[var(--foreground)]">状态 A：原生底部来源选择面板（长文件名折行 + 当前勾选）</div>
+                  ${wrapPhone(`<div class="relative flex-1 min-h-0 flex flex-col">${renderPhoneSpeaker({ live: false, slide: 3, desktopSlide: 3, docPage: 1, sourceId: "pdf-mapped" })}${renderSourcePickerSheet({ live: false, selectedId: "pdf-mapped" })}</div>`, { compact: true })}
+                </div>
+                <div class="flex flex-col items-center gap-2">
+                  <div class="text-xs font-semibold text-[var(--foreground)]">状态 B：稿件内置讲稿（19sp 原生排版 + 下一页预告）</div>
+                  ${wrapPhone(renderPhoneSpeaker({ live: false, slide: 3, desktopSlide: 3, sourceId: "builtin", builtinFont: 19 }), { compact: true })}
+                </div>
+              </div>
+            </section>
+          </div>
+        `;
+      }
+
+      function renderTabFiveScreens() {
+        return `
+          <div class="space-y-8">
+            <section class="space-y-3">
+              <div>
+                <h2 class="text-base font-bold text-[var(--foreground)]">五大核心页面全览（首版完整 App 架构）</h2>
+                <p class="text-xs text-[var(--muted-foreground)]">遵循 3 个底部 Tab（首页 / 资料库 / 演示）+ 右上角账号离线入口，原生渲染所有阅读与讲稿画面（零 WebView）。</p>
+              </div>
+              <div class="flex flex-wrap gap-6 justify-center">
+                <div class="flex flex-col items-center gap-2">
+                  <span class="px-2.5 py-1 rounded-full bg-[var(--card)] border border-[var(--border)] text-xs font-bold">1. 首页</span>
+                  ${wrapPhone(renderPhoneHome({ live: false, hasLiveDemo: true, desktopSlide: 3 }), { compact: true, paperGestureBg: true })}
+                </div>
+                <div class="flex flex-col items-center gap-2">
+                  <span class="px-2.5 py-1 rounded-full bg-[var(--card)] border border-[var(--border)] text-xs font-bold">2. 资料库</span>
+                  ${wrapPhone(renderPhoneLibrary({ live: false }), { compact: true, paperGestureBg: true })}
+                </div>
+                <div class="flex flex-col items-center gap-2">
+                  <span class="px-2.5 py-1 rounded-full bg-[var(--card)] border border-[var(--border)] text-xs font-bold">3. 论文阅读（原生 PDF + 三色批注）</span>
+                  ${wrapPhone(renderPhonePaperReader({ live: false, paper: state.papers[0] }), { compact: true })}
+                </div>
+                <div class="flex flex-col items-center gap-2">
+                  <span class="px-2.5 py-1 rounded-full bg-[var(--card)] border border-[var(--border)] text-xs font-bold">4. 演示列表</span>
+                  ${wrapPhone(renderPhonePresentations({ live: false }), { compact: true, paperGestureBg: true })}
+                </div>
+                <div class="flex flex-col items-center gap-2">
+                  <span class="px-2.5 py-1 rounded-full bg-[var(--card)] border border-[var(--border)] text-xs font-bold">5. 手机讲稿</span>
+                  ${wrapPhone(renderPhoneSpeaker({ live: false, slide: 3, desktopSlide: 3, docPage: 1, sourceId: "pdf-mapped" }), { compact: true })}
+                </div>
+              </div>
+            </section>
+
+            <!-- 3 Dedicated Local Expanded States -->
+            <section class="space-y-3 pt-4 border-t border-[var(--border)]">
+              <div>
+                <h2 class="text-base font-bold text-[var(--foreground)]">三个核心局部展开状态</h2>
+                <p class="text-xs text-[var(--muted-foreground)]">按要求用局部展开态呈现：微信分享导入面板（含去重/改名）、切换讲稿来源面板、独立浏览收栏态的右下角回位胶囊。</p>
+              </div>
+              <div class="flex flex-wrap gap-6 justify-center">
+                <div class="flex flex-col items-center gap-2">
+                  <span class="px-2.5 py-1 rounded-full bg-[var(--card)] border border-[var(--border)] text-xs font-bold">局部态 A：系统分享导入 PDF 面板</span>
+                  ${wrapPhone(`<div class="relative flex-1 min-h-0 flex flex-col">${renderPhoneHome({ live: false, hasLiveDemo: false })}${renderShareImportSheet({ live: false, duplicate: false })}</div>`, { compact: true, paperGestureBg: true })}
+                </div>
+                <div class="flex flex-col items-center gap-2">
+                  <span class="px-2.5 py-1 rounded-full bg-[var(--card)] border border-[var(--border)] text-xs font-bold">局部态 B：切换讲稿来源（长标题与非 PDF 提示）</span>
+                  ${wrapPhone(`<div class="relative flex-1 min-h-0 flex flex-col">${renderPhoneSpeaker({ live: false, slide: 3, desktopSlide: 3, docPage: 1 })}${renderSourcePickerSheet({ live: false, selectedId: "pdf-mapped" })}</div>`, { compact: true })}
+                </div>
+                <div class="flex flex-col items-center gap-2">
+                  <span class="px-2.5 py-1 rounded-full bg-[var(--card)] border border-[var(--border)] text-xs font-bold">局部态 C：独立翻看后收栏态单手回位</span>
+                  ${wrapPhone(renderPhoneSpeaker({ live: false, slide: 5, desktopSlide: 8, docPage: 2, collapsed: true, following: false, forceFab: true }), { compact: true })}
+                </div>
+              </div>
+            </section>
+          </div>
+        `;
+      }
+
+      function renderTabArchitecture() {
+        const tokens = [
+          { name: "暖白纸底 Surface", hex: "#FDFBF7", role: "首页、资料库、顶部栏背景", textDark: true },
+          { name: "次级暖面板 Panel", hex: "#F5F2EB", role: "底栏、芯片标签、次要按钮底", textDark: true },
+          { name: "PDF 画布衬底 Canvas", hex: "#ECE8DF", role: "衬托纯白论文/讲稿 PDF 页", textDark: true },
+          { name: "深墨正文 Ink", hex: "#1F1C18", role: "主标题、页码主读数、正文", textDark: false },
+          { name: "次要灰褐 Muted", hex: "#6E675C", role: "辅助说明、次要页码、未激活态", textDark: false },
+          { name: "细分隔线 Hairline", hex: "#E4DFD4", role: "1dp 分隔线与轻边框", textDark: true },
+          { name: "朱砂主操作 Red", hex: "#992B1D", role: "每屏唯一实心红 CTA 与回位胶囊", textDark: false },
+          { name: "实时同步绿 Live", hex: "#2E6F4E", role: "跟随电脑状态、离线已缓存标记", textDark: false },
+          { name: "暂停/浏览琥珀 Amber", hex: "#8D4A10", role: "自由浏览、同步已暂停提示", textDark: false }
+        ];
+
+        return `
+          <div class="space-y-6">
+            <!-- Navigation Diagram SVG -->
+            <section class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-5 space-y-3">
+              <div>
+                <h2 class="text-base font-bold text-[var(--foreground)]">完整页面导航图（覆盖四大核心能力 · 零 WebView）</h2>
+                <p class="text-xs text-[var(--muted-foreground)] mt-0.5">含系统分享入口、登录鉴权门、3 Tab 根路由、四大原生阅读/同步子页及模态底部面板</p>
+              </div>
+              <div class="overflow-x-auto">
+                <svg viewBox="0 0 1040 430" class="w-full min-w-[780px] h-auto" role="img" aria-label="知序安卓客户端完整页面导航图">
+                  <defs>
+                    <marker id="navArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="#6E675C"/>
+                    </marker>
+                    <marker id="navArrowRed" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="#992B1D"/>
+                    </marker>
+                  </defs>
+
+                  <!-- Group Backgrounds -->
+                  <rect x="12" y="16" width="210" height="398" rx="14" fill="#F5F2EB" stroke="#E4DFD4"/>
+                  <text x="26" y="40" font-size="12" font-weight="700" fill="#6E675C">外部入口与登录鉴权</text>
+
+                  <rect x="248" y="16" width="240" height="398" rx="14" fill="#FDFBF7" stroke="#E4DFD4"/>
+                  <text x="262" y="40" font-size="12" font-weight="700" fill="#6E675C">主导航框架（3 个底部 Tab）</text>
+
+                  <rect x="514" y="16" width="254" height="398" rx="14" fill="#F5F2EB" stroke="#E4DFD4"/>
+                  <text x="528" y="40" font-size="12" font-weight="700" fill="#6E675C">全屏原生内容页（无 WebView）</text>
+
+                  <rect x="794" y="16" width="234" height="398" rx="14" fill="#FDFBF7" stroke="#E4DFD4"/>
+                  <text x="808" y="40" font-size="12" font-weight="700" fill="#6E675C">局部展开面板与悬浮控件</text>
+
+                  <!-- Column 1 Nodes -->
+                  <rect x="28" y="64" width="178" height="72" rx="10" fill="#FFFFFF" stroke="#D8D1C4"/>
+                  <text x="40" y="90" font-size="13" font-weight="700" fill="#1F1C18">微信 / 系统分享 PDF</text>
+                  <text x="40" y="110" font-size="11" fill="#6E675C">ACTION_SEND / VIEW</text>
+                  <text x="40" y="125" font-size="11" fill="#992B1D">未登录先过鉴权门</text>
+
+                  <rect x="28" y="210" width="178" height="68" rx="10" fill="#FFFFFF" stroke="#D8D1C4"/>
+                  <text x="40" y="236" font-size="13" font-weight="700" fill="#1F1C18">登录与服务地址配置</text>
+                  <text x="40" y="255" font-size="11" fill="#6E675C">GET /api/session + CSRF</text>
+
+                  <!-- Column 2 Nodes (3 Tabs + Top-Right Account) -->
+                  <rect x="268" y="64" width="200" height="84" rx="10" fill="#F9ECE8" stroke="#992B1D" stroke-width="1.5"/>
+                  <text x="282" y="88" font-size="13.5" font-weight="700" fill="#992B1D">Tab 1 · 首页</text>
+                  <text x="282" y="108" font-size="11" fill="#1F1C18">有演示：电脑正在演示置顶</text>
+                  <text x="282" y="124" font-size="11" fill="#1F1C18">平时：继续阅读占首位</text>
+                  <text x="282" y="139" font-size="10.5" fill="#6E675C">右上角入口：账号与离线存储</text>
+
+                  <rect x="268" y="176" width="200" height="74" rx="10" fill="#FFFFFF" stroke="#D8D1C4"/>
+                  <text x="282" y="200" font-size="13.5" font-weight="700" fill="#1F1C18">Tab 2 · 资料库</text>
+                  <text x="282" y="220" font-size="11" fill="#6E675C">搜索 · 分类芯片 · 缩略图</text>
+                  <text x="282" y="236" font-size="11" fill="#6E675C">一键缓存离线 · 书签标记</text>
+
+                  <rect x="268" y="278" width="200" height="74" rx="10" fill="#FFFFFF" stroke="#D8D1C4"/>
+                  <text x="282" y="302" font-size="13.5" font-weight="700" fill="#1F1C18">Tab 3 · 演示列表</text>
+                  <text x="282" y="322" font-size="11" fill="#6E675C">活跃会话 · 16:9 封面卡片</text>
+                  <text x="282" y="338" font-size="11" fill="#6E675C">导出 PDF 预览 / 自带 PDF 讲稿</text>
+
+                  <!-- Column 3 Nodes (Sub-screens) -->
+                  <rect x="534" y="64" width="214" height="86" rx="10" fill="#FFFFFF" stroke="#992B1D" stroke-width="1.5"/>
+                  <text x="548" y="88" font-size="13.5" font-weight="700" fill="#992B1D">手机同步讲稿</text>
+                  <text x="548" y="108" font-size="11" fill="#1F1C18">原生 PDF / 19sp 内置讲稿</text>
+                  <text x="548" y="124" font-size="11" fill="#6E675C">同页保位缩放 · 上滑收栏 +90dp</text>
+                  <text x="548" y="140" font-size="11" fill="#6E675C">演示 3/34 与 PDF 1/12 分层显示</text>
+
+                  <rect x="534" y="176" width="214" height="84" rx="10" fill="#FFFFFF" stroke="#D8D1C4"/>
+                  <text x="548" y="200" font-size="13.5" font-weight="700" fill="#1F1C18">原生论文阅读</text>
+                  <text x="548" y="220" font-size="11" fill="#6E675C">PDFium 文字层 + 三色划词高亮</text>
+                  <text x="548" y="236" font-size="11" fill="#6E675C">框选标记 · 页级笔记 · 云同步</text>
+                  <text x="548" y="251" font-size="10.5" fill="#2E6F4E">离线文件可读可改，返回更新首页</text>
+
+                  <rect x="534" y="284" width="214" height="62" rx="10" fill="#FFFFFF" stroke="#D8D1C4"/>
+                  <text x="548" y="308" font-size="13.5" font-weight="700" fill="#1F1C18">演示原生 PDF 预览</text>
+                  <text x="548" y="328" font-size="11" fill="#6E675C">POST export-pdf + PdfRenderer</text>
+
+                  <rect x="534" y="358" width="214" height="44" rx="10" fill="#FFFFFF" stroke="#D8D1C4"/>
+                  <text x="548" y="384" font-size="12.5" font-weight="700" fill="#1F1C18">账号与离线存储管理页</text>
+
+                  <!-- Column 4 Nodes (Local Modals & FAB) -->
+                  <rect x="812" y="64" width="198" height="70" rx="10" fill="#FFFFFF" stroke="#D8D1C4"/>
+                  <text x="824" y="88" font-size="12.5" font-weight="700" fill="#1F1C18">局部态：切换讲稿来源面板</text>
+                  <text x="824" y="106" font-size="11" fill="#6E675C">长文件名折行 · 勾选 + 当前</text>
+                  <text x="824" y="122" font-size="10.5" fill="#8D4A10">非 PDF 置灰说明原因</text>
+
+                  <rect x="812" y="148" width="198" height="58" rx="10" fill="#F9ECE8" stroke="#992B1D"/>
+                  <text x="824" y="172" font-size="12.5" font-weight="700" fill="#992B1D">局部态：右下角悬浮胶囊</text>
+                  <text x="824" y="191" font-size="11" fill="#1F1C18">「回到电脑第 N 页」(收栏可见)</text>
+
+                  <rect x="812" y="220" width="198" height="72" rx="10" fill="#FFFFFF" stroke="#D8D1C4"/>
+                  <text x="824" y="244" font-size="12.5" font-weight="700" fill="#1F1C18">局部态：微信分享导入面板</text>
+                  <text x="824" y="262" font-size="11" fill="#6E675C">改标题 · 选分类 · 默认离线</text>
+                  <text x="824" y="278" font-size="10.5" fill="#992B1D">SHA-256 重复自动提示直达</text>
+
+                  <rect x="812" y="306" width="198" height="66" rx="10" fill="#FFFFFF" stroke="#D8D1C4"/>
+                  <text x="824" y="330" font-size="12.5" font-weight="700" fill="#1F1C18">局部态：三色批注与阅读设置</text>
+                  <text x="824" y="348" font-size="11" fill="#6E675C">黄/蓝/粉划词高亮 + 缩放字号</text>
+
+                  <!-- Connectors -->
+                  <line x1="206" y1="244" x2="262" y2="112" stroke="#6E675C" stroke-width="1.5" marker-end="url(#navArrow)"/>
+                  <path d="M 206 96 C 460 32, 740 32, 812 246" fill="none" stroke="#992B1D" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#navArrowRed)"/>
+                  <line x1="468" y1="98" x2="528" y2="98" stroke="#992B1D" stroke-width="1.8" marker-end="url(#navArrowRed)"/>
+                  <line x1="468" y1="126" x2="528" y2="205" stroke="#6E675C" stroke-width="1.5" marker-end="url(#navArrow)"/>
+                  <line x1="468" y1="212" x2="528" y2="212" stroke="#6E675C" stroke-width="1.5" marker-end="url(#navArrow)"/>
+                  <line x1="468" y1="305" x2="528" y2="305" stroke="#6E675C" stroke-width="1.5" marker-end="url(#navArrow)"/>
+                  <line x1="468" y1="292" x2="528" y2="122" stroke="#992B1D" stroke-width="1.4" marker-end="url(#navArrowRed)"/>
+                  <line x1="450" y1="148" x2="528" y2="380" stroke="#6E675C" stroke-width="1.3" stroke-dasharray="3 3" marker-end="url(#navArrow)"/>
+                  <line x1="748" y1="92" x2="806" y2="92" stroke="#6E675C" stroke-width="1.5" marker-end="url(#navArrow)"/>
+                  <line x1="748" y1="124" x2="806" y2="174" stroke="#992B1D" stroke-width="1.5" marker-end="url(#navArrowRed)"/>
+                  <line x1="812" y1="262" x2="754" y2="226" stroke="#992B1D" stroke-width="1.5" marker-end="url(#navArrowRed)"/>
+                  <line x1="748" y1="242" x2="806" y2="338" stroke="#6E675C" stroke-width="1.5" marker-end="url(#navArrow)"/>
+                </svg>
+              </div>
+            </section>
+
+            <!-- Color Tokens & Touch Ergonomics -->
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <section class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-5 space-y-3">
+                <h3 class="text-sm font-bold text-[var(--foreground)]">知序暖纸视觉色板（继承 speaker.css）</h3>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  ${tokens.map(t => `
+                    <div class="rounded-xl border border-[var(--border)] overflow-hidden bg-[var(--content)]">
+                      <div class="h-10 px-2.5 flex items-center justify-between text-xs font-mono font-bold" style="background:${t.hex};color:${t.textDark ? '#1F1C18' : '#FFFFFF'};">
+                        <span>${t.hex}</span>
+                      </div>
+                      <div class="p-2">
+                        <div class="text-xs font-bold text-[var(--foreground)]">${t.name}</div>
+                        <div class="text-[11px] text-[var(--muted-foreground)] leading-snug mt-0.5">${t.role}</div>
+                      </div>
+                    </div>
+                  `).join("")}
+                </div>
+              </section>
+
+              <section class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-5 space-y-4">
+                <div>
+                  <h3 class="text-sm font-bold text-[var(--foreground)]">按钮结构：外观轻盈 + ≥ 48dp 稳健触控热区</h3>
+                  <p class="text-xs text-[var(--muted-foreground)] mt-0.5">开启顶部「显示 48dp 触控热区」即可在所有手机屏幕上透视这套尺寸关系。</p>
+                </div>
+                <div class="rounded-xl bg-[#FDFBF7] border border-[#E4DFD4] p-4 flex flex-wrap items-center gap-6 text-[#1F1C18]">
+                  <div class="flex flex-col items-center gap-1.5">
+                    <div class="relative min-w-[48px] min-h-[48px] px-1 flex items-center justify-center border border-dashed border-[#992B1D]/70 bg-[#992B1D]/10 rounded-xl">
+                      <span class="inline-flex items-center gap-1.5 h-[36px] px-3 rounded-[9px] border border-[#D8D1C4] bg-white text-xs font-semibold">
+                        ${ICONS.back(14)} <span>上一页</span>
+                      </span>
+                    </div>
+                    <span class="text-[11px] text-[#6E675C]">外观 36dp · 热区 48dp</span>
+                  </div>
+                  <div class="flex flex-col items-center gap-1.5">
+                    <div class="relative min-w-[48px] min-h-[48px] px-1 flex items-center justify-center border border-dashed border-[#992B1D]/70 bg-[#992B1D]/10 rounded-xl">
+                      <span class="inline-flex items-center gap-1.5 h-[40px] px-4 rounded-[10px] bg-[#992B1D] text-white text-xs font-semibold">
+                        ${ICONS.present(14)} <span>查看讲稿</span>
+                      </span>
+                    </div>
+                    <span class="text-[11px] text-[#6E675C]">每屏唯一实心红主操作</span>
+                  </div>
+                  <div class="flex flex-col items-center gap-1.5">
+                    <div class="relative min-w-[48px] min-h-[48px] px-1 flex items-center justify-center border border-dashed border-[#992B1D]/70 bg-[#992B1D]/10 rounded-xl">
+                      <span class="inline-flex items-center gap-1.5 h-[40px] px-3.5 rounded-full bg-[#992B1D] text-white text-xs font-semibold shadow-sm">
+                        ${ICONS.syncReturn(14)} <span>回到电脑第 8 页</span>
+                      </span>
+                    </div>
+                    <span class="text-[11px] text-[#6E675C]">脱离跟随时右下角胶囊</span>
+                  </div>
+                </div>
+
+                <div class="space-y-1.5">
+                  <div class="text-xs font-bold text-[var(--foreground)]">统一线性图标集（1.8dp 描边，无 emoji / 无系统字符箭头）</div>
+                  <div class="flex flex-wrap gap-2 text-xs text-[var(--foreground)]">
+                    ${[
+                      [ICONS.back(16), "返回/上一页"],
+                      [ICONS.next(16), "下一页"],
+                      [ICONS.chevDown(16), "展开/来源"],
+                      [ICONS.syncReturn(16), "回电脑页"],
+                      [ICONS.sliders(16), "阅读设置"],
+                      [ICONS.bookmark(16, false), "书签"],
+                      [ICONS.highlighter(16), "划词批注"],
+                      [ICONS.download(16), "离线缓存"],
+                      [ICONS.wifiOff(16), "断线暂停"],
+                      [ICONS.check(16), "当前选中"]
+                    ].map(([ic, label]) => `
+                      <span class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+                        ${ic}<span>${label}</span>
+                      </span>
+                    `).join("")}
+                  </div>
+                </div>
+              </section>
+            </div>
+          </div>
+        `;
+      }
+
+      // =========================================================================
+      // 9. ROOT RENDER & EVENT DELEGATION (PRESERVES PDF SCROLL!)
+      // =========================================================================
+      function render() {
+        const root = document.getElementById("app");
+        const scrollState = captureSpeakerScroll();
+
+        const tabDefs = [
+          { id: "prototype", label: "可点击原型 · 两条核心流程" },
+          { id: "three-screens", label: "三大重点画面对比" },
+          { id: "five-screens", label: "五屏总览与局部展开" },
+          { id: "architecture", label: "页面导航图与设计规范" }
+        ];
+
+        let mainContent = "";
+        if (state.studioTab === "prototype") mainContent = renderTabPrototype();
+        else if (state.studioTab === "three-screens") mainContent = renderTabThreeScreens();
+        else if (state.studioTab === "five-screens") mainContent = renderTabFiveScreens();
+        else if (state.studioTab === "architecture") mainContent = renderTabArchitecture();
+
+        root.className = `min-h-screen flex flex-col ${state.fontScale === "1.26" ? "font-scale-13" : ""} ${state.showTouchAudit ? "show-touch-audit" : ""}`;
+        root.innerHTML = `
+          <header class="sticky top-0 z-40 border-b border-[var(--border)] bg-[var(--card)]">
+            <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+              <div class="flex items-center gap-3 min-w-0">
+                ${brandMarkSvg(34)}
+                <div class="min-w-0">
+                  <h1 class="text-sm sm:text-base font-bold text-[var(--foreground)] truncate">知序原生 Android 客户端 · 第一轮视觉与交互设计稿</h1>
+                  <p class="text-xs text-[var(--muted-foreground)] truncate">Kotlin + Jetpack Compose · 全原生 PDF / 讲稿（零 WebView）· 暖纸朱砂设计语言</p>
+                </div>
+              </div>
+
+              <!-- Width / Font-Scale / Touch Audit Inspector Controls -->
+              <div class="flex flex-wrap items-center gap-2">
+                <div class="inline-flex rounded-xl bg-[var(--content)] border border-[var(--border)] p-0.5 text-xs">
+                  <button type="button" data-action="set-width" data-w="390" class="px-2.5 py-1.5 rounded-lg font-semibold ${state.screenWidth === '390' ? 'bg-[var(--card)] text-[var(--foreground)] shadow-sm' : 'text-[var(--muted-foreground)]'}">390dp 标准屏</button>
+                  <button type="button" data-action="set-width" data-w="360" class="px-2.5 py-1.5 rounded-lg font-semibold ${state.screenWidth === '360' ? 'bg-[var(--card)] text-[var(--foreground)] shadow-sm' : 'text-[var(--muted-foreground)]'}">360dp 窄屏</button>
+                </div>
+
+                <div class="inline-flex rounded-xl bg-[var(--content)] border border-[var(--border)] p-0.5 text-xs">
+                  <button type="button" data-action="set-scale" data-s="1.0" class="px-2.5 py-1.5 rounded-lg font-semibold ${state.fontScale === '1.0' ? 'bg-[var(--card)] text-[var(--foreground)] shadow-sm' : 'text-[var(--muted-foreground)]'}">1.0x 默认</button>
+                  <button type="button" data-action="set-scale" data-s="1.26" class="px-2.5 py-1.5 rounded-lg font-semibold ${state.fontScale === '1.26' ? 'bg-[var(--card)] text-[var(--foreground)] shadow-sm' : 'text-[var(--muted-foreground)]'}">1.3x 系统大字号</button>
+                </div>
+
+                <button type="button" data-action="toggle-audit" class="px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${state.showTouchAudit ? 'bg-[#992B1D] text-white border-[#992B1D]' : 'bg-[var(--content)] text-[var(--foreground)] border-[var(--border)]'}">
+                  显示 48dp 触控热区
+                </button>
+              </div>
+            </div>
+
+            <!-- Studio Top Navigation Tabs -->
+            <div class="max-w-7xl mx-auto px-4 sm:px-6 flex items-center gap-1 overflow-x-auto border-t border-[var(--border)]">
+              ${tabDefs.map(t => `
+                <button type="button" data-action="studio-tab" data-tab="${t.id}" class="px-3.5 py-2.5 text-xs sm:text-[13px] font-semibold whitespace-nowrap border-b-2 transition-colors ${state.studioTab === t.id ? 'border-[#992B1D] text-[#992B1D]' : 'border-transparent text-[var(--muted-foreground)] hover:text-[var(--foreground)]'}">
+                  ${t.label}
+                </button>
+              `).join("")}
+            </div>
+          </header>
+
+          <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
+            ${mainContent}
+          </main>
+        `;
+
+        restoreSpeakerScroll(scrollState);
+        attachLiveScrollListeners();
+        if (state.speakerFlash) {
+          setTimeout(() => { state.speakerFlash = false; }, 650);
+        }
+      }
+
+      function captureSpeakerScroll() {
+        const vp = document.getElementById("live-speaker-viewport");
+        if (!vp) return null;
+        return { top: state.speakerScrollTop, left: state.speakerScrollLeft };
+      }
+
+      function restoreSpeakerScroll(saved) {
+        const vp = document.getElementById("live-speaker-viewport");
+        if (!vp) return;
+        vp.scrollTop = state.speakerScrollTop;
+        vp.scrollLeft = state.speakerScrollLeft;
+      }
+
+      let isProgrammaticZoom = false;
+      let lastScrollY = 0;
+      let scrollAccum = 0;
+
+      function attachLiveScrollListeners() {
+        const vp = document.getElementById("live-speaker-viewport");
+        if (vp) {
+          lastScrollY = vp.scrollTop;
+          vp.addEventListener("scroll", () => {
+            if (isProgrammaticZoom) return;
+            const top = Math.max(0, vp.scrollTop);
+            state.speakerScrollTop = top;
+            state.speakerScrollLeft = Math.max(0, vp.scrollLeft);
+            const delta = top - lastScrollY;
+            lastScrollY = top;
+            if (!delta) return;
+            scrollAccum = Math.sign(delta) === Math.sign(scrollAccum) ? scrollAccum + delta : delta;
+            if (!state.speakerAuxCollapsed && scrollAccum >= 32) {
+              state.speakerAuxCollapsed = true;
+              state.f1Checks.collapsedAndExpanded = true;
+              scrollAccum = 0;
+              render();
+            } else if (state.speakerAuxCollapsed && (top <= 8 || scrollAccum <= -22)) {
+              state.speakerAuxCollapsed = false;
+              state.f1Checks.collapsedAndExpanded = true;
+              scrollAccum = 0;
+              render();
+            }
+          }, { passive: true });
+        }
+
+        const slider = document.getElementById("zoom-slider");
+        if (slider) {
+          slider.addEventListener("input", (e) => {
+            isProgrammaticZoom = true;
+            state.speakerZoom = Number(e.target.value);
+            render();
+            setTimeout(() => { isProgrammaticZoom = false; }, 60);
+          });
+        }
+
+        const libInput = document.getElementById("lib-search-input");
+        if (libInput) {
+          libInput.addEventListener("input", (e) => {
+            state.libQuery = e.target.value;
+            render();
+            const again = document.getElementById("lib-search-input");
+            if (again) {
+              again.focus();
+              again.setSelectionRange(again.value.length, again.value.length);
+            }
+          });
+        }
+      }
+
+      // =========================================================================
+      // 10. AUTOMATED TIMED WALKTHROUGH (1 -> 2 -> 3 -> 4 -> DETACH -> RESUME)
+      // =========================================================================
+      let walkthroughTimers = [];
+      function stopWalkthrough() {
+        walkthroughTimers.forEach(t => clearTimeout(t));
+        walkthroughTimers = [];
+        state.walkthroughRunning = false;
+        state.walkthroughNote = "";
+      }
+
+      function startWalkthrough() {
+        stopWalkthrough();
+        state.walkthroughRunning = true;
+        state.phoneRoute = "speaker";
+        state.activeSheet = null;
+        state.desktopLive = true;
+        state.desktopOnline = true;
+        state.desktopEnded = false;
+        state.speakerSourceId = "pdf-mapped";
+        state.speakerFollowing = true;
+        state.speakerIndependent = false;
+        state.speakerAuxCollapsed = false;
+        state.desktopSlide = 1;
+        state.speakerLocalSlide = 1;
+        state.speakerDocPage = 1;
+        state.speakerZoom = 110;
+        state.speakerScrollTop = 0;
+        state.f1Checks.openedFromHome = true;
+        state.walkthroughNote = "步骤 1/6：已从首页打开手机讲稿，电脑停在第 1 张（PDF 第 1 页）。";
+        render();
+
+        const steps = [
+          [1400, () => {
+            isProgrammaticZoom = true;
+            state.speakerZoom = 140;
+            state.speakerScrollTop = 190;
+            state.speakerAuxCollapsed = true;
+            state.f1Checks.collapsedAndExpanded = true;
+            state.walkthroughNote = "步骤 2/6：手机双指放大到 140% 并下划到中间（scroll 190px，辅助栏收起，缩放不触发表单抖动）。";
+            render();
+            setTimeout(() => { isProgrammaticZoom = false; }, 60);
+          }],
+          [3200, () => {
+            applyDesktopSlideChange(2);
+            state.walkthroughNote = "步骤 3/6：电脑翻到第 2 张（仍映射 PDF 第 1 页）-> 仅更新底部「演示 2 / 34」，正文停在 190px 纹丝不动！";
+            render();
+          }],
+          [5000, () => {
+            applyDesktopSlideChange(3);
+            state.walkthroughNote = "步骤 4/6：电脑翻到第 3 张（仍映射 PDF 第 1 页）-> 底部更新为「演示 3 / 34」，刚才看的段落依然停在原位！";
+            render();
+          }],
+          [7000, () => {
+            applyDesktopSlideChange(4);
+            state.walkthroughNote = "步骤 5/6：电脑翻到第 4 张 -> 映射到 PDF 第 2 页，手机自动翻页至「演示 4 / 34 · PDF 2 / 12」并回到页首。";
+            render();
+          }],
+          [9200, () => {
+            state.desktopSlide = 8;
+            state.speakerFollowing = false;
+            state.speakerLocalSlide = 5;
+            state.speakerDocPage = 2;
+            state.speakerScrollTop = 80;
+            state.walkthroughNote = "步骤 6/6：手机自行翻看第 5 页进入「自由浏览」，收栏状态下右下角浮现「回到电脑第 8 页」，点击即瞬回。";
+            render();
+          }],
+          [11600, () => {
+            state.speakerFollowing = true;
+            state.speakerLocalSlide = 8;
+            state.speakerDocPage = 3;
+            state.speakerScrollTop = 0;
+            state.f1Checks.detachedAndResumed = true;
+            state.walkthroughRunning = false;
+            state.walkthroughNote = "演练完成：已单手恢复跟随电脑第 8 张（PDF 第 3 页）。";
+            render();
+          }]
+        ];
+
+        for (const [delay, fn] of steps) {
+          walkthroughTimers.push(setTimeout(fn, delay));
+        }
+      }
+
+      // =========================================================================
+      // 11. GLOBAL CLICK HANDLER
+      // =========================================================================
+      document.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-action]");
+        if (!btn) return;
+        const action = btn.dataset.action;
+
+        if (action === "studio-tab") {
+          state.studioTab = btn.dataset.tab;
+          render();
+          return;
+        }
+        if (action === "set-width") { state.screenWidth = btn.dataset.w; render(); return; }
+        if (action === "set-scale") { state.fontScale = btn.dataset.s; render(); return; }
+        if (action === "toggle-audit") { state.showTouchAudit = !state.showTouchAudit; render(); return; }
+
+        if (action === "switch-flow") {
+          stopWalkthrough();
+          state.flow = btn.dataset.flow;
+          state.activeSheet = null;
+          state.phoneRoute = state.flow === "flow1" ? "home" : "wechat";
+          render();
+          return;
+        }
+
+        // Phone navigation
+        if (action === "nav-tab") {
+          state.activeSheet = null;
+          state.phoneRoute = btn.dataset.tab;
+          state.prevTab = btn.dataset.tab;
+          if (state.phoneRoute === "home" && state.shareImported) {
+            state.f2Checks.resumedFromHome = true;
+          }
+          render();
+          return;
+        }
+        if (action === "open-account") { state.phoneRoute = "account"; render(); return; }
+        if (action === "open-speaker-from-home") {
+          state.phoneRoute = "speaker";
+          state.activeSheet = null;
+          state.f1Checks.openedFromHome = true;
+          render();
+          return;
+        }
+        if (action === "back-from-speaker") {
+          stopWalkthrough();
+          state.activeSheet = null;
+          state.phoneRoute = "home";
+          render();
+          return;
+        }
+        if (action === "open-paper") {
+          state.activePaperId = btn.dataset.id;
+          state.selectedHighlightId = null;
+          state.phoneRoute = "paper";
+          state.activeSheet = null;
+          render();
+          return;
+        }
+        if (action === "back-from-paper") {
+          state.activeSheet = null;
+          state.phoneRoute = "home";
+          if (state.shareImported) state.f2Checks.resumedFromHome = true;
+          render();
+          return;
+        }
+        if (action === "open-deck-preview") {
+          state.deckPreviewTitle = btn.dataset.title;
+          state.deckPreviewPage = 3;
+          state.phoneRoute = "deck-preview";
+          render();
+          return;
+        }
+        if (action === "deck-prev") { state.deckPreviewPage = Math.max(1, state.deckPreviewPage - 1); render(); return; }
+        if (action === "deck-next") { state.deckPreviewPage = Math.min(state.deckPreviewTotal, state.deckPreviewPage + 1); render(); return; }
+        if (action === "open-offline-notes") {
+          state.phoneRoute = "speaker";
+          state.speakerIndependent = true;
+          state.speakerSourceId = "pdf-mapped";
+          state.speakerDocPage = 1;
+          render();
+          return;
+        }
+
+        // Speaker Reader actions
+        if (action === "toggle-aux") {
+          state.speakerAuxCollapsed = !state.speakerAuxCollapsed;
+          state.f1Checks.collapsedAndExpanded = true;
+          render();
+          return;
+        }
+        if (action === "open-sheet") { state.activeSheet = btn.dataset.sheet; render(); return; }
+        if (action === "close-sheet") { state.activeSheet = null; render(); return; }
+        if (action === "toggle-independent") {
+          state.speakerIndependent = !state.speakerIndependent;
+          if (!state.speakerIndependent) {
+            state.speakerFollowing = true;
+            applyDesktopSlideChange(state.desktopSlide);
+            state.f1Checks.detachedAndResumed = true;
+          }
+          render();
+          return;
+        }
+        if (action === "resume-follow") {
+          state.speakerIndependent = false;
+          state.speakerFollowing = true;
+          const prevDoc = state.speakerDocPage;
+          state.speakerLocalSlide = state.desktopSlide;
+          const target = mappedPdfForSlide(state.desktopSlide);
+          if (target !== null && currentSource().format === "pdf") {
+            state.speakerDocPage = target;
+            if (target !== prevDoc) state.speakerScrollTop = 0;
+          }
+          state.f1Checks.detachedAndResumed = true;
+          render();
+          return;
+        }
+        if (action === "speaker-prev" || action === "speaker-next") {
+          const delta = action === "speaker-prev" ? -1 : 1;
+          const src = currentSource();
+          const isPdf = src.format === "pdf";
+          if (isPdf && (state.speakerIndependent || !src.mapped)) {
+            state.speakerDocPage = Math.max(1, Math.min(src.pages || 12, state.speakerDocPage + delta));
+            state.speakerScrollTop = 0;
+          } else {
+            state.speakerFollowing = false;
+            state.speakerLocalSlide = Math.max(1, Math.min(34, state.speakerLocalSlide + delta));
+            if (isPdf && src.mapped) {
+              const target = mappedPdfForSlide(state.speakerLocalSlide);
+              if (target !== null && target !== state.speakerDocPage) {
+                state.speakerDocPage = target;
+                state.speakerScrollTop = 0;
+              }
+            } else {
+              state.speakerScrollTop = 0;
+            }
+          }
+          render();
+          return;
+        }
+        if (action === "pick-source") {
+          state.speakerSourceId = btn.dataset.source;
+          const src = currentSource();
+          state.speakerIndependent = !src.mapped;
+          state.speakerFollowing = src.mapped;
+          if (src.format === "pdf") {
+            state.speakerDocPage = src.mapped ? (mappedPdfForSlide(state.speakerLocalSlide) || 1) : 1;
+          }
+          state.speakerScrollTop = 0;
+          state.activeSheet = null;
+          render();
+          return;
+        }
+        if (action === "dismiss-notice") {
+          state.speakerNoticeDismissed.add(state.speakerSourceId);
+          render();
+          return;
+        }
+        if (action === "zoom-step") {
+          isProgrammaticZoom = true;
+          state.speakerZoom = Math.max(100, Math.min(180, state.speakerZoom + Number(btn.dataset.delta)));
+          render();
+          setTimeout(() => { isProgrammaticZoom = false; }, 60);
+          return;
+        }
+        if (action === "font-step") {
+          state.speakerBuiltinFont = Math.max(15, Math.min(26, state.speakerBuiltinFont + Number(btn.dataset.delta)));
+          render();
+          return;
+        }
+
+        // Desktop Simulator actions
+        if (action === "desktop-slide") {
+          stopWalkthrough();
+          applyDesktopSlideChange(Number(btn.dataset.slide));
+          render();
+          return;
+        }
+        if (action === "set-conn") {
+          stopWalkthrough();
+          const m = btn.dataset.mode;
+          if (m === "online") {
+            state.desktopLive = true; state.desktopOnline = true; state.desktopEnded = false;
+            applyDesktopSlideChange(state.desktopSlide);
+          } else if (m === "paused") {
+            state.desktopOnline = false; state.desktopEnded = false;
+          } else {
+            state.desktopEnded = true; state.desktopLive = false;
+          }
+          render();
+          return;
+        }
+        if (action === "run-walkthrough") {
+          if (state.walkthroughRunning) { stopWalkthrough(); render(); }
+          else startWalkthrough();
+          return;
+        }
+        if (action === "scroll-mid") {
+          state.phoneRoute = "speaker";
+          state.speakerScrollTop = 190;
+          state.speakerAuxCollapsed = true;
+          state.f1Checks.collapsedAndExpanded = true;
+          render();
+          return;
+        }
+        if (action === "scroll-top") {
+          state.phoneRoute = "speaker";
+          state.speakerScrollTop = 0;
+          state.speakerAuxCollapsed = false;
+          state.f1Checks.collapsedAndExpanded = true;
+          render();
+          return;
+        }
+        if (action === "reset-flow1") {
+          stopWalkthrough();
+          state.phoneRoute = "home";
+          state.activeSheet = null;
+          state.desktopLive = true;
+          state.desktopOnline = true;
+          state.desktopEnded = false;
+          state.desktopSlide = 3;
+          state.speakerLocalSlide = 3;
+          state.speakerDocPage = 1;
+          state.speakerSourceId = "pdf-mapped";
+          state.speakerFollowing = true;
+          state.speakerIndependent = false;
+          state.speakerAuxCollapsed = false;
+          state.speakerScrollTop = 0;
+          state.speakerZoom = 120;
+          render();
+          return;
+        }
+
+        // Flow 2: WeChat Share -> Import -> Paper Reader -> Home
+        if (action === "open-wechat-demo") {
+          state.flow = "flow2";
+          state.phoneRoute = "wechat";
+          state.activeSheet = null;
+          render();
+          return;
+        }
+        if (action === "trigger-zhixu-import") {
+          state.f2Checks.sharedFromWeChat = true;
+          state.phoneRoute = "home";
+          state.activeSheet = "share-import";
+          render();
+          return;
+        }
+        if (action === "toggle-dup-sim") { state.duplicateSimulation = !state.duplicateSimulation; render(); return; }
+        if (action === "pick-import-cat") { state.importCategory = btn.dataset.cat; render(); return; }
+        if (action === "toggle-import-offline") { state.importOffline = !state.importOffline; render(); return; }
+        if (action === "confirm-import") {
+          const titleInput = document.getElementById("share-title-input");
+          if (titleInput && titleInput.value.trim()) state.importTitle = titleInput.value.trim();
+          state.f2Checks.importedPaper = true;
+          state.shareImported = true;
+
+          let importedId = "p-wechat-2026";
+          const existing = state.papers.find(p => p.id === importedId);
+          if (state.duplicateSimulation) {
+            importedId = state.papers[0].id;
+          } else if (!existing) {
+            state.papers.unshift({
+              id: importedId,
+              title: state.importTitle,
+              category: state.importCategory,
+              pages: 18,
+              currentPage: 1,
+              offline: state.importOffline,
+              bookmarked: false,
+              noteCount: 1,
+              lastReadLabel: "刚刚导入",
+              sourceDeck: "",
+              highlights: [
+                { id: "hw1", page: 6, color: "yellow", quote: "hierarchical two-stage fusion gates visual and textual cues", note: "来自知序论文库同步批注模板" }
+              ]
+            });
+          } else {
+            existing.title = state.importTitle;
+            existing.category = state.importCategory;
+            existing.offline = state.importOffline;
+          }
+          state.activePaperId = importedId;
+          state.activeSheet = null;
+          state.phoneRoute = btn.dataset.open === "true" ? "paper" : "library";
+          render();
+          return;
+        }
+
+        // Paper Reader & Library actions
+        if (action === "lib-cat") { state.libCategory = btn.dataset.cat; render(); return; }
+        if (action === "toggle-paper-offline") {
+          const p = state.papers.find(x => x.id === btn.dataset.id);
+          if (p) p.offline = !p.offline;
+          render();
+          return;
+        }
+        if (action === "toggle-bookmark") {
+          const p = state.papers.find(x => x.id === btn.dataset.id);
+          if (p) { p.bookmarked = !p.bookmarked; state.f2Checks.readAndAnnotated = true; }
+          render();
+          return;
+        }
+        if (action === "paper-prev") {
+          const p = getActivePaper();
+          p.currentPage = Math.max(1, p.currentPage - 1);
+          p.lastReadLabel = "刚刚";
+          state.f2Checks.readAndAnnotated = true;
+          render();
+          return;
+        }
+        if (action === "paper-next") {
+          const p = getActivePaper();
+          p.currentPage = Math.min(p.pages, p.currentPage + 1);
+          p.lastReadLabel = "刚刚";
+          state.f2Checks.readAndAnnotated = true;
+          render();
+          return;
+        }
+        if (action === "select-hl") { state.selectedHighlightId = btn.dataset.hl; render(); return; }
+        if (action === "clear-hl") { state.selectedHighlightId = null; render(); return; }
+        if (action === "quick-highlight-sample") { state.activeSheet = "annotation-composer"; render(); return; }
+        if (action === "composer-mode") { state.composerMode = btn.dataset.mode; render(); return; }
+        if (action === "composer-color") { state.composerColor = btn.dataset.color; render(); return; }
+        if (action === "save-annotation") {
+          const noteEl = document.getElementById("composer-note-input");
+          const noteTxt = (noteEl && noteEl.value.trim()) || "组会重点：不同查询关系需动态平衡图文与结构模态权重。";
+          const p = getActivePaper();
+          const newHl = {
+            id: "hl-" + Date.now(),
+            page: p.currentPage,
+            color: state.composerColor,
+            quote: state.composerMode === "highlight" ? state.composerQuote : "",
+            note: noteTxt
+          };
+          p.highlights.unshift(newHl);
+          p.noteCount = (p.noteCount || 0) + 1;
+          state.selectedHighlightId = newHl.id;
+          state.composerNote = "";
+          state.activeSheet = null;
+          state.f2Checks.readAndAnnotated = true;
+          render();
+          return;
+        }
+      });
+
+      // Init
+      render();
+    })();
+  </script>
+</body>
+</html>

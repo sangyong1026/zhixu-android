@@ -1,0 +1,27 @@
+{
+  "id": 12,
+  "type": "createSurface",
+  "surfaceId": "fixture_research_accordion",
+  "catalogId": "zhixu.paper.v4",
+  "components": [
+    {
+      "id": "content",
+      "type": "Accordion",
+      "title": "损失函数推导",
+      "initialItemId": "setup",
+      "items": [
+        {
+          "id": "setup",
+          "label": "定义误差",
+          "body": "从单样本误差开始。\n\n$$\ne=\\hat{y}-y\n$$"
+        },
+        {
+          "id": "simplify",
+          "label": "求平方和",
+          "body": "累加每个样本的平方误差。"
+        }
+      ]
+    }
+  ],
+  "dataModel": {}
+}

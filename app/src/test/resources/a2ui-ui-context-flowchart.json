@@ -1,0 +1,23 @@
+{
+  "operation_id": "44444444444444444444444444444444",
+  "conversation_id": "22222222222222222222222222222222",
+  "instruction": "展开说明这一阶段准备了哪些输入。",
+  "client_capabilities": {
+    "catalogs": [
+      "zhixu.paper.v3",
+      "zhixu.paper.v4"
+    ],
+    "features": [
+      "flowchart",
+      "data_table",
+      "ui_context"
+    ]
+  },
+  "ui_context": {
+    "source_task_id": "55555555555555555555555555555555",
+    "surface_id": "demo_task_flowchart_loop",
+    "component_id": "flow_dans_kgc",
+    "kind": "flowchart",
+    "node_id": "input_kg"
+  }
+}

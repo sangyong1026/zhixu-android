@@ -1,0 +1,96 @@
+[
+  {
+    "name": "表格数值布尔类型",
+    "fixture": "a2ui-data-table.json",
+    "path": "/components/0/rows/0/cells/score",
+    "value": true,
+    "rule": "schema"
+  },
+  {
+    "name": "超出跨端精确范围",
+    "fixture": "a2ui-data-table.json",
+    "path": "/components/0/rows/0/cells/score",
+    "value": 9007199254740992,
+    "rule": "schema"
+  },
+  {
+    "name": "文本列声明最优",
+    "fixture": "a2ui-data-table.json",
+    "path": "/components/0/columns/0/highlightBest",
+    "value": "max",
+    "rule": "schema"
+  },
+  {
+    "name": "保留的对象键",
+    "fixture": "a2ui-data-table.json",
+    "path": "/components/0/columns/0/id",
+    "value": "__proto__",
+    "rule": "schema"
+  },
+  {
+    "name": "分数用字符串传输",
+    "fixture": "a2ui-data-table.json",
+    "path": "/components/0/rows/0/cells/score",
+    "value": "75",
+    "rule": "table"
+  },
+  {
+    "name": "行 ID 重复",
+    "fixture": "a2ui-data-table.json",
+    "path": "/components/0/rows/1/id",
+    "value": "control",
+    "rule": "table"
+  },
+  {
+    "name": "默认排序指向不存在的列",
+    "fixture": "a2ui-data-table.json",
+    "path": "/components/0/defaultSort/columnId",
+    "value": "missing",
+    "rule": "table"
+  },
+  {
+    "name": "选中重复行",
+    "fixture": "a2ui-ui-context-table.json",
+    "path": "/ui_context/row_ids",
+    "value": [
+      "control",
+      "control"
+    ],
+    "rule": "schema",
+    "code": "invalid_ui_context"
+  },
+  {
+    "name": "尾随换行的节点 ID",
+    "fixture": "a2ui-ui-context-flowchart.json",
+    "path": "/ui_context/node_id",
+    "value": "input_kg\n",
+    "rule": "schema",
+    "code": "invalid_ui_context"
+  },
+  {
+    "name": "伪造表格正文",
+    "fixture": "a2ui-ui-context-table.json",
+    "path": "/ui_context/summary",
+    "value": "客户端伪造内容",
+    "rule": "schema",
+    "code": "invalid_ui_context"
+  },
+  {
+    "name": "选中项已不存在",
+    "fixture": "a2ui-ui-context-table.json",
+    "path": "/ui_context/row_ids",
+    "value": [
+      "missing"
+    ],
+    "rule": "lookup",
+    "code": "ui_context_stale"
+  },
+  {
+    "name": "来源属于其他会话",
+    "fixture": "a2ui-ui-context-table.json",
+    "path": "/conversation_id",
+    "value": "66666666666666666666666666666666",
+    "rule": "lookup",
+    "code": "ui_context_source_not_found"
+  }
+]

@@ -1,0 +1,132 @@
+{
+  "id": 25,
+  "type": "createSurface",
+  "surfaceId": "demo_task_flowchart_decision",
+  "catalogId": "zhixu.paper.v3",
+  "components": [
+    {
+      "id": "hdr",
+      "type": "Text",
+      "variant": "title",
+      "text": "实验排查决策树"
+    },
+    {
+      "id": "flow_overfit_debug",
+      "type": "Flowchart",
+      "title": "训练过拟合与泛化异常排查路径",
+      "subtitle": "对照当前 Loss 曲线分叉定位瓶颈，点击节点查看排查动作",
+      "direction": "vertical",
+      "initialSelectedNodeId": "split_check",
+      "nodes": [
+        {
+          "id": "baseline_run",
+          "label": "核对基准训练与验证曲线",
+          "kind": "start",
+          "tone": "neutral",
+          "summary": "固定随机种子并对齐批大小",
+          "detail": "收集同一随机种子下的 Train Loss 与 Val Metric 曲线，先排除评估脚本或数据版本不一致。"
+        },
+        {
+          "id": "split_check",
+          "label": "是否存在数据泄漏或划分失衡",
+          "kind": "decision",
+          "tone": "accent",
+          "summary": "核查去重与逆关系三元组",
+          "detail": "验证训练集与验证集是否存在重复实体对、时间穿越或逆关系泄漏，导致验证分数虚高后骤降。",
+          "detailPoints": [
+            "检查逆关系 (t, r^-1, h) 是否跨集合分布",
+            "核对归一化统计量是否仅由训练集拟合"
+          ]
+        },
+        {
+          "id": "fix_split",
+          "label": "重切数据集并重跑基线",
+          "kind": "step",
+          "tone": "neutral",
+          "summary": "严格隔离验证与测试集合",
+          "detail": "清理泄漏三元组并固化数据哈希后，回到基准训练重新采集真实泛化基线。"
+        },
+        {
+          "id": "gap_check",
+          "label": "训练极低而验证显著恶化",
+          "kind": "decision",
+          "tone": "accent",
+          "summary": "区分过拟合与欠拟合",
+          "detail": "观察 Train Loss 下降斜率与 Val Loss 拐点出现轮次，判定问题出在模型容量过大还是特征表达不足。"
+        },
+        {
+          "id": "reg_tune",
+          "label": "增强正则化与早停约束",
+          "kind": "end",
+          "tone": "green",
+          "summary": "Dropout / Weight Decay / 减维",
+          "detail": "若训练明显过拟合，优先提高 Weight Decay、增大 Dropout 或收窄嵌入维度并启用验证集早停。",
+          "detailPoints": [
+            "优先单变量消融 1 个正则项，避免多超参同时改",
+            "确认 Val 拐点后移后再开启长周期训练"
+          ]
+        },
+        {
+          "id": "cap_tune",
+          "label": "检查特征工程与学习率调度",
+          "kind": "end",
+          "tone": "neutral",
+          "summary": "排查欠拟合或梯度震荡",
+          "detail": "若训练与验证同步停滞，说明并未过拟合，应转向检查学习率 warmup、梯度裁剪与输入表征。"
+        }
+      ],
+      "edges": [
+        {
+          "from": "baseline_run",
+          "to": "split_check",
+          "kind": "normal"
+        },
+        {
+          "from": "split_check",
+          "to": "fix_split",
+          "label": "存在泄漏",
+          "kind": "branch"
+        },
+        {
+          "from": "fix_split",
+          "to": "baseline_run",
+          "label": "回退复测基线",
+          "kind": "loopback"
+        },
+        {
+          "from": "split_check",
+          "to": "gap_check",
+          "label": "划分干净",
+          "kind": "branch"
+        },
+        {
+          "from": "gap_check",
+          "to": "reg_tune",
+          "label": "是 · 典型过拟合",
+          "kind": "branch"
+        },
+        {
+          "from": "gap_check",
+          "to": "cap_tune",
+          "label": "否 · 未充分拟合",
+          "kind": "branch"
+        }
+      ]
+    },
+    {
+      "id": "actions",
+      "type": "Row",
+      "children": [
+        {
+          "id": "btn_checklist",
+          "type": "Button",
+          "label": "生成最小排查清单",
+          "action": "send_prompt",
+          "prompt": "按“增强正则化”与“检查学习率调度”两条分支，列一份今天可以直接在实验脚本里逐项勾选的排查参数清单。",
+          "primary": true
+        }
+      ]
+    }
+  ],
+  "dataModel": {}
+}

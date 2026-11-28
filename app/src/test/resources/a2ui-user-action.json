@@ -1,0 +1,30 @@
+{
+  "operation_id": "91f437e4-3cc8-42f3-8717-559204c05c49",
+  "conversation_id": "cccccccccccccccccccccccccccccccc",
+  "instruction": "重点内容：方法对比、消融实验。汇报结构：按方法组织。补充要求：控制在 10 页内。",
+  "client_capabilities": {
+    "catalogs": [
+      "zhixu.paper.v1",
+      "zhixu.paper.v2"
+    ],
+    "features": [
+      "multi_select_form",
+      "typed_actions",
+      "charts"
+    ]
+  },
+  "user_action": {
+    "surface_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_clarify",
+    "source_task_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "component_id": "submit_btn",
+    "action": "clarify.submit",
+    "values": {
+      "dimensions": [
+        "methods",
+        "ablation"
+      ],
+      "structure": "by_method",
+      "note": "控制在 10 页内"
+    }
+  }
+}

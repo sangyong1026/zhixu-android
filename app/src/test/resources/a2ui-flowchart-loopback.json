@@ -1,0 +1,144 @@
+{
+  "id": 24,
+  "type": "createSurface",
+  "surfaceId": "demo_task_flowchart_loop",
+  "catalogId": "zhixu.paper.v3",
+  "components": [
+    {
+      "id": "hdr",
+      "type": "Text",
+      "variant": "title",
+      "text": "方法流程图解"
+    },
+    {
+      "id": "flow_dans_kgc",
+      "type": "Flowchart",
+      "title": "DANS-KGC 扩散负采样训练闭环",
+      "subtitle": "点击任意节点查看该阶段输入输出与调参要点",
+      "direction": "vertical",
+      "initialSelectedNodeId": "neg_sample",
+      "nodes": [
+        {
+          "id": "input_kg",
+          "label": "读取知识图谱三元组",
+          "kind": "start",
+          "tone": "neutral",
+          "summary": "(h, r, t) 正样本构建",
+          "detail": "从训练集切分正三元组并构建实体/关系邻接表，作为后续局部结构编码与扩散采样的候选约束空间。",
+          "detailPoints": [
+            "输出正样本批次与过滤后的合法候选尾实体掩码",
+            "按度分布预统计冷启动长尾实体"
+          ]
+        },
+        {
+          "id": "neg_sample",
+          "label": "扩散自适应负采样",
+          "kind": "step",
+          "tone": "accent",
+          "summary": "条件去噪生成难负例",
+          "detail": "以当前评分器梯度与噪声时间步 t 为条件，从随机损坏实体逐步去噪生成语义接近正样本的困难负例。",
+          "detailPoints": [
+            "早期保留均匀探索，后期聚焦高混淆边界样本",
+            "温度系数 tau 控制负样本与正样本的贴近程度"
+          ]
+        },
+        {
+          "id": "score_loss",
+          "label": "计算对比打分与损失",
+          "kind": "step",
+          "tone": "neutral",
+          "summary": "自对抗权重 Margin Loss",
+          "detail": "联合正样本与自适应难负例计算链接预测得分，并按负样本难度分配动态权重更新嵌入向量。",
+          "detailPoints": [
+            "防止假阴性样本拉偏主嵌入方向",
+            "同步更新扩散采样器与主 KGC 编码器"
+          ]
+        },
+        {
+          "id": "val_check",
+          "label": "验证集 MRR 是否收敛",
+          "kind": "decision",
+          "tone": "accent",
+          "summary": "连续 5 轮无显著提升则判定",
+          "detail": "在验证集上评测 Filtered MRR 与 Hits@10，判断是否进入稳定平台期，或仍存在假阴性震荡。",
+          "detailPoints": [
+            "若仍提升且未触发假阴性退化，降低温度系数继续迭代",
+            "满足早停条件后锁定最优检查点参数"
+          ]
+        },
+        {
+          "id": "eval_test",
+          "label": "测试集全量评测",
+          "kind": "step",
+          "tone": "neutral",
+          "summary": "Filtered MRR / Hits@1,3,10",
+          "detail": "加载验证最优权重，在 FB15k-237 / WN18RR 测试集上过滤训练与验证正例后统计排名指标。"
+        },
+        {
+          "id": "done_ckpt",
+          "label": "保存最优权重与指标",
+          "kind": "end",
+          "tone": "green",
+          "summary": "可导出消融对比结果",
+          "detail": "完成训练闭环，输出最终检查点与难负例分布统计，可用于组会汇报或与传统均匀采样做消融对照。"
+        }
+      ],
+      "edges": [
+        {
+          "from": "input_kg",
+          "to": "neg_sample",
+          "kind": "normal"
+        },
+        {
+          "from": "neg_sample",
+          "to": "score_loss",
+          "kind": "normal"
+        },
+        {
+          "from": "score_loss",
+          "to": "val_check",
+          "kind": "normal"
+        },
+        {
+          "from": "val_check",
+          "to": "neg_sample",
+          "label": "未收敛 · 调整 tau 回退",
+          "kind": "loopback"
+        },
+        {
+          "from": "val_check",
+          "to": "eval_test",
+          "label": "已收敛达标",
+          "kind": "branch"
+        },
+        {
+          "from": "eval_test",
+          "to": "done_ckpt",
+          "kind": "normal"
+        }
+      ]
+    },
+    {
+      "id": "actions",
+      "type": "Row",
+      "children": [
+        {
+          "id": "btn_formula",
+          "type": "Button",
+          "label": "展开负采样公式推导",
+          "action": "send_prompt",
+          "prompt": "请结合刚才的流程节点，把“扩散自适应负采样”一步的核心目标函数和符号含义用公式拆解说明。",
+          "primary": true
+        },
+        {
+          "id": "btn_slides",
+          "type": "Button",
+          "label": "转为组会演示提纲",
+          "action": "send_prompt",
+          "prompt": "请按上面的方法流程图结构，整理一份面向组会汇报的 5 页演示提纲。"
+        }
+      ]
+    }
+  ],
+  "dataModel": {}
+}
