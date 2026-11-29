@@ -1,16 +1,28 @@
 package site.sangyong.zhixu.ui.agent
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -21,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,7 +63,9 @@ import site.sangyong.zhixu.data.model.AgentFileDto
 import site.sangyong.zhixu.data.model.AgentHistoryDto
 import site.sangyong.zhixu.data.model.AgentOutputParser
 import site.sangyong.zhixu.data.model.AgentOutlinePageItem
+import site.sangyong.zhixu.data.model.AgentSseEvent
 import site.sangyong.zhixu.data.model.AgentStepItem
+import site.sangyong.zhixu.data.model.AgentSurfaceStatusItem
 import site.sangyong.zhixu.data.model.AgentTaskDto
 import site.sangyong.zhixu.data.model.AgentUiContextPayload
 import site.sangyong.zhixu.data.model.AgentWebSourceItem
@@ -112,6 +127,13 @@ sealed interface AgentSurfaceBlock {
         val components: List<A2uiComponentNode>,
         val dataModel: JsonObject
     ) : AgentSurfaceBlock
+
+    data class SurfaceSkeleton(
+        val surfaceId: String,
+        val componentType: String,
+        val state: String,
+        val label: String
+    ) : AgentSurfaceBlock
 }
 
 /**
@@ -127,7 +149,8 @@ object AgentSurfaceAssembler {
         outline: JsonObject?,
         history: AgentHistoryDto,
         baseUrl: String,
-        liveSurfaces: Map<String, JsonObject> = emptyMap()
+        liveSurfaces: Map<String, JsonObject> = emptyMap(),
+        liveSurfaceStatuses: Map<String, AgentSurfaceStatusItem> = emptyMap()
     ): List<AgentSurfaceBlock> {
         val blocks = mutableListOf<AgentSurfaceBlock>()
         val resolvedState = effectiveState ?: task.state
@@ -216,11 +239,76 @@ object AgentSurfaceAssembler {
             )
         }
 
-        blocks.addAll(declarativeSurfaces(
+        val surfaces = declarativeSurfaces(
             (task.output?.get("a2ui_surfaces") as? JsonArray).orEmpty(),
             liveSurfaces
-        ))
+        )
+        blocks.addAll(surfaces)
+
+        if (isRunning && liveSurfaceStatuses.isNotEmpty()) {
+            val renderedIds = surfaces.map { it.surfaceId }.toSet()
+            liveSurfaceStatuses.values.forEach { status ->
+                if ((status.state == "building" || status.state == "validating") &&
+                    status.surfaceId !in renderedIds
+                ) {
+                    blocks.add(
+                        AgentSurfaceBlock.SurfaceSkeleton(
+                            surfaceId = status.surfaceId,
+                            componentType = status.componentType,
+                            state = status.state,
+                            label = status.label
+                        )
+                    )
+                }
+            }
+        }
         return blocks
+    }
+
+    fun reduceSurfaceStatus(
+        currentStatuses: Map<String, AgentSurfaceStatusItem>,
+        liveSurfaces: Map<String, JsonObject>,
+        event: AgentSseEvent.SurfaceStatus
+    ): Map<String, AgentSurfaceStatusItem> {
+        if (event.state == "discarded") {
+            return currentStatuses - event.surfaceId
+        }
+        if (event.state != "building" && event.state != "validating") {
+            return currentStatuses
+        }
+        val existingSurface = liveSurfaces[event.surfaceId]
+        if (existingSurface != null) {
+            val surfaceEventId = existingSurface["id"]?.jsonPrimitive?.intOrNull ?: Int.MAX_VALUE
+            if (event.id <= surfaceEventId) {
+                return currentStatuses - event.surfaceId
+            }
+        }
+        val prevId = currentStatuses[event.surfaceId]?.id ?: -1
+        if (event.id < prevId) {
+            return currentStatuses
+        }
+        return currentStatuses + (
+            event.surfaceId to AgentSurfaceStatusItem(
+                id = event.id,
+                surfaceId = event.surfaceId,
+                componentType = event.componentType.ifBlank { "Card" },
+                state = event.state,
+                label = event.label
+            )
+        )
+    }
+
+    fun defaultSurfaceStatusLabel(componentType: String, state: String): String {
+        val validating = state == "validating"
+        return when (componentType) {
+            "Timeline" -> if (validating) "正在核对时间轴…" else "正在整理时间轴…"
+            "DataTable" -> if (validating) "正在核对对比表…" else "正在整理对比表…"
+            "Tabs" -> if (validating) "正在核对分项对比…" else "正在整理分项对比…"
+            "Accordion" -> if (validating) "正在核对分步推导…" else "正在整理分步推导…"
+            "Flowchart" -> if (validating) "正在核对流程图…" else "正在绘制流程图…"
+            "Chart" -> if (validating) "正在核对分析图表…" else "正在生成分析图表…"
+            else -> if (validating) "正在核对结构化卡片…" else "正在整理结构化卡片…"
+        }
     }
 
     fun declarativeSurfaces(
@@ -344,6 +432,298 @@ private fun buildChartOrderMap(
     }
     walk(nodes, 0)
     return order
+}
+
+@Composable
+fun ZhixuSurfaceSkeletonCard(skeleton: AgentSurfaceBlock.SurfaceSkeleton) {
+    val transition = rememberInfiniteTransition(label = "a2ui_surface_skeleton")
+    val pulseAlpha by transition.animateFloat(
+        initialValue = 0.42f,
+        targetValue = 0.85f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 950),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "a2ui_surface_skeleton_alpha"
+    )
+    val barColor = ZhixuColors.PanelBg.copy(alpha = pulseAlpha)
+    val accentBarColor = ZhixuColors.RedWash.copy(alpha = pulseAlpha)
+    val hint = skeleton.label.ifBlank {
+        AgentSurfaceAssembler.defaultSurfaceStatusLabel(skeleton.componentType, skeleton.state)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = ZhixuColors.SheetWhite,
+        border = BorderStroke(0.8.dp, ZhixuColors.Hairline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(13.dp),
+                    strokeWidth = 1.8.dp,
+                    color = ZhixuColors.CinnabarRed
+                )
+                Text(
+                    text = hint,
+                    fontFamily = ZhixuSerif,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = ZhixuColors.InkPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                ZhixuStatusPill(
+                    label = if (skeleton.state == "validating") "核对中" else "生成中",
+                    containerColor = ZhixuColors.RedWash,
+                    contentColor = ZhixuColors.CinnabarRed
+                )
+            }
+
+            when (skeleton.componentType) {
+                "Timeline" -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        listOf(0.74f, 0.88f, 0.62f).forEachIndexed { idx, widthFraction ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(42.dp)
+                                        .height(20.dp)
+                                        .clip(CircleShape)
+                                        .background(accentBarColor)
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(widthFraction)
+                                            .height(12.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(barColor)
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth((widthFraction - 0.16f).coerceAtLeast(0.4f))
+                                            .height(10.dp)
+                                            .clip(RoundedCornerShape(5.dp))
+                                            .background(barColor)
+                                    )
+                                    if (idx < 2) {
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                "DataTable" -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(26.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(accentBarColor)
+                        )
+                        repeat(3) {
+                            ZhixuHairline()
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1.3f)
+                                        .height(12.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(barColor)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(12.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(barColor)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .weight(0.9f)
+                                        .height(12.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(barColor)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                "Tabs" -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .width(68.dp)
+                                    .height(26.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(accentBarColor)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(68.dp)
+                                    .height(26.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(barColor)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(68.dp)
+                                    .height(26.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(barColor)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.92f)
+                                .height(12.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(barColor)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.76f)
+                                .height(12.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(barColor)
+                        )
+                    }
+                }
+
+                "Accordion" -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(0.88f, 0.72f, 0.8f).forEach { w ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(w)
+                                    .height(30.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(barColor)
+                            )
+                        }
+                    }
+                }
+
+                "Flowchart" -> {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.62f)
+                                .height(30.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(accentBarColor)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(2.dp)
+                                .height(12.dp)
+                                .background(ZhixuColors.Hairline)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.72f)
+                                .height(30.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(barColor)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(2.dp)
+                                .height(12.dp)
+                                .background(ZhixuColors.Hairline)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.56f)
+                                .height(30.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(barColor)
+                        )
+                    }
+                }
+
+                "Chart" -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(64.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.Bottom
+                        ) {
+                            listOf(0.55f, 0.92f, 0.7f, 0.42f).forEachIndexed { idx, h ->
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height((60 * h).dp)
+                                        .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
+                                        .background(if (idx == 1) accentBarColor else barColor)
+                                )
+                            }
+                        }
+                        ZhixuHairline()
+                    }
+                }
+
+                else -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.66f)
+                                .height(13.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(accentBarColor)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.94f)
+                                .height(12.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(barColor)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.74f)
+                                .height(12.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(barColor)
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 /**

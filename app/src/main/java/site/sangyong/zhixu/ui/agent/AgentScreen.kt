@@ -133,6 +133,7 @@ import site.sangyong.zhixu.data.model.AgentFileDto
 import site.sangyong.zhixu.data.model.AgentHistoryDto
 import site.sangyong.zhixu.data.model.AgentOutputParser
 import site.sangyong.zhixu.data.model.AgentStepItem
+import site.sangyong.zhixu.data.model.AgentSurfaceStatusItem
 import site.sangyong.zhixu.data.model.AgentTaskDto
 import site.sangyong.zhixu.data.model.AgentTurnDto
 import site.sangyong.zhixu.data.model.AgentWebSourceItem
@@ -500,6 +501,7 @@ fun AgentScreen(
                                 history = state.thread?.history ?: AgentHistoryDto(),
                                 baseUrl = baseUrl,
                                 liveSurfaces = state.liveSurfaces,
+                                liveSurfaceStatuses = state.liveSurfaceStatuses,
                                 isSending = state.isSending,
                                 isCancelling = state.isCancelling,
                                 isRetrying = state.isRetrying,
@@ -1242,6 +1244,7 @@ private fun ActiveTaskTurnBlock(
     history: AgentHistoryDto,
     baseUrl: String,
     liveSurfaces: Map<String, kotlinx.serialization.json.JsonObject>,
+    liveSurfaceStatuses: Map<String, AgentSurfaceStatusItem>,
     isSending: Boolean,
     isCancelling: Boolean,
     isRetrying: Boolean,
@@ -1265,7 +1268,7 @@ private fun ActiveTaskTurnBlock(
     val resolvedState = effectiveState ?: task.state
     val isRunning = task.state == "running"
 
-    val blocks = remember(task, effectiveState, streamingReply, draft, outline, history, baseUrl, liveSurfaces) {
+    val blocks = remember(task, effectiveState, streamingReply, draft, outline, history, baseUrl, liveSurfaces, liveSurfaceStatuses) {
         AgentSurfaceAssembler.buildBlocks(
             task = task,
             effectiveState = effectiveState,
@@ -1274,7 +1277,8 @@ private fun ActiveTaskTurnBlock(
             outline = outline,
             history = history,
             baseUrl = baseUrl,
-            liveSurfaces = liveSurfaces
+            liveSurfaces = liveSurfaces,
+            liveSurfaceStatuses = liveSurfaceStatuses
         )
     }
 
@@ -1401,6 +1405,10 @@ private fun ActiveTaskTurnBlock(
                             onAttachUiContext = onAttachUiContext,
                             webSources = taskWebSources
                         )
+                    }
+
+                    is AgentSurfaceBlock.SurfaceSkeleton -> {
+                        ZhixuSurfaceSkeletonCard(skeleton = block)
                     }
                 }
             }

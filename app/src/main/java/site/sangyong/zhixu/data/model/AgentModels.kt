@@ -351,7 +351,27 @@ data class AgentOutlinePageItem(
     val intent: String
 )
 
+data class AgentSurfaceStatusItem(
+    val id: Int,
+    val surfaceId: String,
+    val componentType: String,
+    val state: String,
+    val label: String = ""
+)
+
 sealed interface AgentSseEvent {
+    val numericEventId: Int?
+        get() = when (this) {
+            is Delta -> id
+            is Reset -> id
+            is Status -> id
+            is ToolResult -> id
+            is Done -> id
+            is SurfaceUpdate -> id
+            is SurfaceStatus -> id
+            is Context, is Complete -> null
+        }
+
     data class Delta(val id: Int, val text: String) : AgentSseEvent
     data class Reset(val id: Int) : AgentSseEvent
     data class Status(val id: Int, val action: String, val state: String, val label: String) : AgentSseEvent
@@ -366,6 +386,13 @@ sealed interface AgentSseEvent {
         val surfaceId: String,
         val op: String,
         val payload: JsonObject
+    ) : AgentSseEvent
+    data class SurfaceStatus(
+        val id: Int,
+        val surfaceId: String,
+        val componentType: String,
+        val state: String,
+        val label: String
     ) : AgentSseEvent
     data class Complete(val state: String) : AgentSseEvent
 }

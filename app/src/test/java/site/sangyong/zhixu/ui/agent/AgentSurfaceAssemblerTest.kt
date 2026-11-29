@@ -13,9 +13,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import site.sangyong.zhixu.data.model.AgentDraftDto
 import site.sangyong.zhixu.data.model.AgentHistoryDto
+import site.sangyong.zhixu.data.model.AgentSseEvent
+import site.sangyong.zhixu.data.model.AgentSurfaceStatusItem
 import site.sangyong.zhixu.data.model.AgentTaskDto
 import site.sangyong.zhixu.data.model.AgentTurnDto
-import site.sangyong.zhixu.data.model.AgentSseEvent
 import site.sangyong.zhixu.data.network.InMemoryAuthStateStore
 import site.sangyong.zhixu.data.network.ZhixuNetworkClient
 
@@ -499,5 +500,116 @@ class AgentSurfaceAssemblerTest {
 
         val untouched = splitBareMathParts("latency_ms a2ui_flowchart DB15K MKG-W")
         assertTrue(untouched.none { it is BareMathPart.Variable })
+    }
+
+    @Test
+    fun `reduces surfaceStatus skeletons, replaces same surfaceId, and clears on discarded or completion`() {
+        val runningTask = AgentTaskDto(
+            id = "task_stream",
+            kind = "chat",
+            state = "running",
+            stage = "replying"
+        )
+
+        var statuses = emptyMap<String, AgentSurfaceStatusItem>()
+        val liveSurfaces = mutableMapOf<String, JsonObject>()
+
+        // 1) Initial generic Card -> Timeline upgrade + validating on same surfaceId
+        statuses = AgentSurfaceAssembler.reduceSurfaceStatus(
+            statuses,
+            liveSurfaces,
+            AgentSseEvent.SurfaceStatus(10, "task_stream_research", "Card", "building", "正在组织结构化卡片…")
+        )
+        statuses = AgentSurfaceAssembler.reduceSurfaceStatus(
+            statuses,
+            liveSurfaces,
+            AgentSseEvent.SurfaceStatus(11, "task_stream_research", "Timeline", "validating", "正在核对时间轴…")
+        )
+        // Stale lower-id event must be ignored
+        statuses = AgentSurfaceAssembler.reduceSurfaceStatus(
+            statuses,
+            liveSurfaces,
+            AgentSseEvent.SurfaceStatus(9, "task_stream_research", "Card", "building", "旧提示")
+        )
+        // Secondary skeleton for flowchart
+        statuses = AgentSurfaceAssembler.reduceSurfaceStatus(
+            statuses,
+            liveSurfaces,
+            AgentSseEvent.SurfaceStatus(12, "task_stream_flowchart", "Flowchart", "building", "")
+        )
+
+        val blocksWhileBuilding = AgentSurfaceAssembler.buildBlocks(
+            task = runningTask,
+            effectiveState = null,
+            streamingReply = "大模型演进历程：",
+            draft = null,
+            outline = null,
+            history = AgentHistoryDto(),
+            baseUrl = "https://zhixu.sangyong.site",
+            liveSurfaces = liveSurfaces,
+            liveSurfaceStatuses = statuses
+        )
+        val skeletons = blocksWhileBuilding.filterIsInstance<AgentSurfaceBlock.SurfaceSkeleton>()
+        assertEquals(2, skeletons.size)
+        assertEquals("Timeline", skeletons[0].componentType)
+        assertEquals("validating", skeletons[0].state)
+        assertEquals("Flowchart", skeletons[1].componentType)
+
+        // 2) Receiving createSurface for task_stream_research hides its skeleton and keeps flowchart skeleton;
+        //    even if a late/stale building event arrives for that ID, createSurface wins.
+        val timelineSnapshot = json.parseToJsonElement(
+            checkNotNull(javaClass.getResource("/a2ui-timeline.json")).readText()
+        ).jsonObject
+        val withMatchingSurfaceId = JsonObject(
+            timelineSnapshot +
+                ("id" to JsonPrimitive(14)) +
+                ("surfaceId" to JsonPrimitive("task_stream_research"))
+        )
+        liveSurfaces["task_stream_research"] = withMatchingSurfaceId
+        statuses = AgentSurfaceAssembler.reduceSurfaceStatus(
+            statuses - "task_stream_research",
+            liveSurfaces,
+            AgentSseEvent.SurfaceStatus(13, "task_stream_research", "Timeline", "building", "滞后状态")
+        )
+
+        // 3) Flowchart gets discarded
+        statuses = AgentSurfaceAssembler.reduceSurfaceStatus(
+            statuses,
+            liveSurfaces,
+            AgentSseEvent.SurfaceStatus(15, "task_stream_flowchart", "Flowchart", "discarded", "")
+        )
+
+        val blocksAfterResolve = AgentSurfaceAssembler.buildBlocks(
+            task = runningTask,
+            effectiveState = null,
+            streamingReply = "大模型演进历程：",
+            draft = null,
+            outline = null,
+            history = AgentHistoryDto(),
+            baseUrl = "https://zhixu.sangyong.site",
+            liveSurfaces = liveSurfaces,
+            liveSurfaceStatuses = statuses
+        )
+        assertTrue(blocksAfterResolve.none { it is AgentSurfaceBlock.SurfaceSkeleton })
+        val realSurfaces = blocksAfterResolve.filterIsInstance<AgentSurfaceBlock.DeclarativeSurface>()
+        assertEquals(1, realSurfaces.size)
+        assertEquals("task_stream_research", realSurfaces[0].surfaceId)
+
+        // 4) Non-running tasks never show skeletons even if a status map entry remains
+        val finishedTask = runningTask.copy(state = "cancelled", stage = "cancelled")
+        val blocksAfterComplete = AgentSurfaceAssembler.buildBlocks(
+            task = finishedTask,
+            effectiveState = null,
+            streamingReply = "已生成前两段",
+            draft = null,
+            outline = null,
+            history = AgentHistoryDto(),
+            baseUrl = "https://zhixu.sangyong.site",
+            liveSurfaces = emptyMap(),
+            liveSurfaceStatuses = mapOf(
+                "task_stream_summary" to AgentSurfaceStatusItem(20, "task_stream_summary", "Chart", "building", "")
+            )
+        )
+        assertTrue(blocksAfterComplete.none { it is AgentSurfaceBlock.SurfaceSkeleton })
     }
 }

@@ -362,10 +362,13 @@ class ZhixuNetworkClient(
             .newBuilder().encodedPath("/api/agent/tasks")
             .addPathSegment(taskId).addPathSegment("stream")
             .addQueryParameter("after", after.toString()).build()
-        val request = Request.Builder()
+        val requestBuilder = Request.Builder()
             .url(url)
             .header("Accept", "text/event-stream")
-            .build()
+        if (after > 0) {
+            requestBuilder.header("Last-Event-ID", after.toString())
+        }
+        val request = requestBuilder.build()
         return EventSources.createFactory(sseOkHttpClient).newEventSource(
             request,
             object : EventSourceListener() {
@@ -375,7 +378,7 @@ class ZhixuNetworkClient(
                     type: String?,
                     data: String
                 ) {
-                    parseSsePayload(type, data)?.let(onEvent)
+                    parseSsePayload(type, data, id)?.let(onEvent)
                 }
 
                 override fun onClosed(eventSource: EventSource) {
@@ -389,9 +392,10 @@ class ZhixuNetworkClient(
         )
     }
 
-    internal fun parseSsePayload(type: String?, data: String): AgentSseEvent? {
+    internal fun parseSsePayload(type: String?, data: String, sseId: String? = null): AgentSseEvent? {
         return runCatching {
             val obj = json.parseToJsonElement(data).jsonObject
+            val fallbackEid = sseId?.toIntOrNull() ?: 0
             when (type) {
                 "context" -> {
                     val primary = obj["context_window"]?.let { el ->
@@ -403,9 +407,10 @@ class ZhixuNetworkClient(
                     AgentSseEvent.Context(primary, aux)
                 }
                 "complete" -> AgentSseEvent.Complete(obj["state"]?.jsonPrimitive?.contentOrNull ?: "answered")
-                "a2ui" -> parseA2uiSurfaceEvent(obj)
+                "a2ui" -> parseA2uiSurfaceEvent(obj, fallbackId = fallbackEid)
+                "surface_status" -> parseSurfaceStatusEvent(obj, fallbackId = fallbackEid)
                 else -> {
-                    val eid = obj["id"]?.jsonPrimitive?.intOrNull ?: 0
+                    val eid = obj["id"]?.jsonPrimitive?.intOrNull ?: fallbackEid
                     when (obj["type"]?.jsonPrimitive?.contentOrNull) {
                         "delta" -> AgentSseEvent.Delta(eid, obj["text"]?.jsonPrimitive?.contentOrNull.orEmpty())
                         "reset" -> AgentSseEvent.Reset(eid)
@@ -421,6 +426,7 @@ class ZhixuNetworkClient(
                             failed = obj["failed"]?.jsonPrimitive?.booleanOrNull == true
                         )
                         "done" -> AgentSseEvent.Done(eid, obj["state"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                        "surfaceStatus" -> parseSurfaceStatusEvent(obj, fallbackId = eid)
                         "createSurface", "updateComponents", "updateDataModel", "surface_update" ->
                             parseA2uiSurfaceEvent(obj, fallbackId = eid)
                         else -> null
@@ -428,6 +434,32 @@ class ZhixuNetworkClient(
                 }
             }
         }.getOrNull()
+    }
+
+    private fun parseSurfaceStatusEvent(obj: JsonObject, fallbackId: Int = 0): AgentSseEvent.SurfaceStatus? {
+        val surfaceId = (obj["surfaceId"]?.jsonPrimitive?.contentOrNull
+            ?: obj["surface_id"]?.jsonPrimitive?.contentOrNull)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: return null
+        val state = obj["state"]?.jsonPrimitive?.contentOrNull
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: return null
+        val componentType = (obj["componentType"]?.jsonPrimitive?.contentOrNull
+            ?: obj["component_type"]?.jsonPrimitive?.contentOrNull)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: "Card"
+        val label = obj["label"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        val eid = obj["id"]?.jsonPrimitive?.intOrNull ?: fallbackId
+        return AgentSseEvent.SurfaceStatus(
+            id = eid,
+            surfaceId = surfaceId,
+            componentType = componentType,
+            state = state,
+            label = label
+        )
     }
 
     private fun parseA2uiSurfaceEvent(obj: JsonObject, fallbackId: Int = 0): AgentSseEvent.SurfaceUpdate? {

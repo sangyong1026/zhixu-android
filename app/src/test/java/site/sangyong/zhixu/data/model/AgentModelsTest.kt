@@ -311,6 +311,38 @@ class AgentModelsTest {
         assertNotNull(inlineCreateSurface)
         assertEquals("metrics_2", inlineCreateSurface!!.surfaceId)
         assertEquals("updateComponents", inlineCreateSurface.op)
+
+        val surfaceStatus = client.parseSsePayload(
+            "surface_status",
+            """{"id":12,"type":"surfaceStatus","surfaceId":"t1_research","componentType":"Timeline","state":"building","label":"正在整理时间轴…"}"""
+        ) as? AgentSseEvent.SurfaceStatus
+        assertEquals(
+            AgentSseEvent.SurfaceStatus(
+                id = 12,
+                surfaceId = "t1_research",
+                componentType = "Timeline",
+                state = "building",
+                label = "正在整理时间轴…"
+            ),
+            surfaceStatus
+        )
+        assertEquals(12, surfaceStatus?.numericEventId)
+
+        val fallbackStatus = client.parseSsePayload(
+            null,
+            """{"type":"surfaceStatus","surface_id":"t1_summary","state":"validating"}""",
+            sseId = "15"
+        ) as? AgentSseEvent.SurfaceStatus
+        assertEquals(
+            AgentSseEvent.SurfaceStatus(
+                id = 15,
+                surfaceId = "t1_summary",
+                componentType = "Card",
+                state = "validating",
+                label = ""
+            ),
+            fallbackStatus
+        )
     }
 
     @Test

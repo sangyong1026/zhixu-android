@@ -15,7 +15,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.sse.EventSource
@@ -28,6 +30,8 @@ import site.sangyong.zhixu.data.model.AgentFileDto
 import site.sangyong.zhixu.data.model.AgentOutputParser
 import site.sangyong.zhixu.data.model.AgentPaperSelection
 import site.sangyong.zhixu.data.model.AgentSseEvent
+import site.sangyong.zhixu.data.model.AgentStepItem
+import site.sangyong.zhixu.data.model.AgentSurfaceStatusItem
 import site.sangyong.zhixu.data.model.AgentTaskDto
 import site.sangyong.zhixu.data.model.AgentUiContextPayload
 import site.sangyong.zhixu.data.model.AgentUserActionPayload
@@ -106,6 +110,7 @@ data class AgentUiState(
     val deletingConversationId: String? = null,
     val runningTaskSummary: RunningAgentBanner? = null,
     val liveSurfaces: Map<String, JsonObject> = emptyMap(),
+    val liveSurfaceStatuses: Map<String, AgentSurfaceStatusItem> = emptyMap(),
     val turnWebSourcesCache: Map<String, List<AgentWebSourceItem>> = emptyMap(),
     val errorMessage: String? = null,
     val noticeMessage: String? = null
@@ -131,6 +136,7 @@ class AgentSessionCoordinator(
     private var pendingOperationId: String? = null
     private var pendingActionKey: String? = null
     private val inFlightTurnWebSourceIds = mutableSetOf<String>()
+    private val lastEventIdByTask = mutableMapOf<String, Int>()
     private var pendingActionOperationId: String? = null
     private var pendingRetryTaskId: String? = null
     private var pendingRetryOperationId: String? = null
@@ -397,6 +403,7 @@ class AgentSessionCoordinator(
             isCancelling = false,
             isRetrying = false,
             liveSurfaces = emptyMap(),
+            liveSurfaceStatuses = emptyMap(),
             errorMessage = null
         )
     }
@@ -410,7 +417,12 @@ class AgentSessionCoordinator(
         pendingRetryOperationId = null
         lastSyncedReplyLength = 0
         scope.launch {
-            _uiState.value = _uiState.value.copy(isLoadingThread = true, liveSurfaces = emptyMap(), errorMessage = null)
+            _uiState.value = _uiState.value.copy(
+                isLoadingThread = true,
+                liveSurfaces = emptyMap(),
+                liveSurfaceStatuses = emptyMap(),
+                errorMessage = null
+            )
             runCatching {
                 val task = repo.getAgentTask(taskOrConversationId)
                 val thread = repo.getAgentConversation(task.id)
@@ -719,7 +731,12 @@ class AgentSessionCoordinator(
             current.uiContextAvailable && !convId.isNullOrBlank()
         }
         scope.launch {
-            _uiState.value = _uiState.value.copy(isSending = true, liveSurfaces = emptyMap(), errorMessage = null)
+            _uiState.value = _uiState.value.copy(
+                isSending = true,
+                liveSurfaces = emptyMap(),
+                liveSurfaceStatuses = emptyMap(),
+                errorMessage = null
+            )
             try {
                 val createdTask = repo.sendAgentMessage(
                     instruction = text,
@@ -843,7 +860,12 @@ class AgentSessionCoordinator(
             }
         }
         scope.launch {
-            _uiState.value = _uiState.value.copy(isRetrying = true, liveSurfaces = emptyMap(), errorMessage = null)
+            _uiState.value = _uiState.value.copy(
+                isRetrying = true,
+                liveSurfaces = emptyMap(),
+                liveSurfaceStatuses = emptyMap(),
+                errorMessage = null
+            )
             runCatching {
                 val updated = repo.retryAgentTask(task.id, opId)
                 val thread = runCatching { repo.getAgentConversation(updated.id) }.getOrNull()
@@ -1071,7 +1093,10 @@ class AgentSessionCoordinator(
                 pendingActionKey = null
                 pendingActionOperationId = null
                 lastSyncedReplyLength = 0
-                _uiState.value = _uiState.value.copy(liveSurfaces = emptyMap())
+                _uiState.value = _uiState.value.copy(
+                    liveSurfaces = emptyMap(),
+                    liveSurfaceStatuses = emptyMap()
+                )
                 val thread = runCatching { repo.getAgentConversation(createdTask.id) }.getOrNull()
                 if (thread != null) {
                     applyLoadedThread(thread.latestTask, thread, restoreSelections = false)
@@ -1142,6 +1167,7 @@ class AgentSessionCoordinator(
         lastSyncedReplyLength = 0
         webSearchByConversation.clear()
         inFlightTurnWebSourceIds.clear()
+        lastEventIdByTask.clear()
         _uiState.value = AgentUiState()
     }
 
@@ -1234,12 +1260,22 @@ class AgentSessionCoordinator(
 
     private fun openSseForTask(taskId: String, after: Int) {
         activeStream?.cancel()
+        val effectiveAfter = maxOf(lastEventIdByTask[taskId] ?: 0, after)
+        if (effectiveAfter > 0) {
+            lastEventIdByTask[taskId] = effectiveAfter
+        }
         activeStream = repo.openAgentStream(
             taskId = taskId,
-            after = after,
+            after = effectiveAfter,
             onEvent = { ev ->
                 scope.launch {
                     if (_uiState.value.latestTask?.id != taskId) return@launch
+                    val eid = ev.numericEventId
+                    if (eid != null && eid > 0) {
+                        val lastApplied = lastEventIdByTask[taskId] ?: 0
+                        if (eid <= lastApplied) return@launch
+                        lastEventIdByTask[taskId] = eid
+                    }
                     when (ev) {
                         is AgentSseEvent.Reset -> {
                             lastSyncedReplyLength = 0
@@ -1268,18 +1304,40 @@ class AgentSessionCoordinator(
                                 syncSingleTask(taskId, restartTracking = true)
                             }
                         }
-                        is AgentSseEvent.Done -> Unit
+                        is AgentSseEvent.Done -> {
+                            if (ev.state != "running" && _uiState.value.liveSurfaceStatuses.isNotEmpty()) {
+                                _uiState.value = _uiState.value.copy(liveSurfaceStatuses = emptyMap())
+                            }
+                        }
+                        is AgentSseEvent.SurfaceStatus -> {
+                            val current = _uiState.value
+                            val nextStatuses = AgentSurfaceAssembler.reduceSurfaceStatus(
+                                currentStatuses = current.liveSurfaceStatuses,
+                                liveSurfaces = current.liveSurfaces,
+                                event = ev
+                            )
+                            if (nextStatuses != current.liveSurfaceStatuses) {
+                                _uiState.value = current.copy(liveSurfaceStatuses = nextStatuses)
+                            }
+                        }
                         is AgentSseEvent.SurfaceUpdate -> {
-                            val updated = _uiState.value.liveSurfaces.toMutableMap()
+                            val current = _uiState.value
+                            val updated = current.liveSurfaces.toMutableMap()
                             val prevId = updated[ev.surfaceId]?.get("id")?.jsonPrimitive?.intOrNull ?: -1
                             if (ev.id >= prevId) {
                                 updated[ev.surfaceId] = ev.payload
-                                _uiState.value = _uiState.value.copy(liveSurfaces = updated)
+                                _uiState.value = current.copy(
+                                    liveSurfaces = updated,
+                                    liveSurfaceStatuses = current.liveSurfaceStatuses - ev.surfaceId
+                                )
                             }
                         }
                         is AgentSseEvent.Complete -> {
                             activeStream?.cancel()
                             activeStream = null
+                            if (_uiState.value.liveSurfaceStatuses.isNotEmpty()) {
+                                _uiState.value = _uiState.value.copy(liveSurfaceStatuses = emptyMap())
+                            }
                             syncSingleTask(taskId, forceReplyFromServer = true)
                             refreshConversations()
                         }
@@ -1454,6 +1512,25 @@ class AgentSessionCoordinator(
             current.webSearchEnabled
         }
 
+        val isDifferentTask = current.latestTask?.id != null && current.latestTask.id != task.id
+        val persistedSurfaceIds = (task.output?.get("a2ui_surfaces") as? JsonArray)
+            ?.mapNotNull { el ->
+                val obj = el as? JsonObject ?: return@mapNotNull null
+                obj["surfaceId"]?.jsonPrimitive?.contentOrNull
+                    ?: obj["surface_id"]?.jsonPrimitive?.contentOrNull
+            }
+            ?.toSet()
+            .orEmpty()
+        val nextLiveSurfaces = if (isDifferentTask) emptyMap() else current.liveSurfaces
+        val nextLiveSurfaceStatuses = if (task.state != "running" || isDifferentTask) {
+            emptyMap()
+        } else {
+            current.liveSurfaceStatuses.filterKeys { it !in persistedSurfaceIds && it !in nextLiveSurfaces }
+        }
+        if (task.state == "running" && task.streamAfter > (lastEventIdByTask[task.id] ?: 0)) {
+            lastEventIdByTask[task.id] = task.streamAfter
+        }
+
         publishState(
             current.copy(
                 activeConversationId = thread.conversationId,
@@ -1468,6 +1545,8 @@ class AgentSessionCoordinator(
                 attachedFiles = files,
                 webSearchEnabled = restoredWebSearch,
                 attachedUiContext = if (restoreSelections) null else current.attachedUiContext,
+                liveSurfaces = nextLiveSurfaces,
+                liveSurfaceStatuses = nextLiveSurfaceStatuses,
                 runningTaskSummary = nextBanner
             )
         )
