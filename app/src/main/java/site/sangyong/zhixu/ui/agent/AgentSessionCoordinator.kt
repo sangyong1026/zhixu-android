@@ -31,6 +31,7 @@ import site.sangyong.zhixu.data.model.AgentSseEvent
 import site.sangyong.zhixu.data.model.AgentTaskDto
 import site.sangyong.zhixu.data.model.AgentUiContextPayload
 import site.sangyong.zhixu.data.model.AgentUserActionPayload
+import site.sangyong.zhixu.data.model.AgentWebSourceItem
 import site.sangyong.zhixu.data.model.PaperAnnotationDto
 import site.sangyong.zhixu.data.network.ZhixuNetworkClient
 import site.sangyong.zhixu.data.repository.ZhixuRepository
@@ -105,6 +106,7 @@ data class AgentUiState(
     val deletingConversationId: String? = null,
     val runningTaskSummary: RunningAgentBanner? = null,
     val liveSurfaces: Map<String, JsonObject> = emptyMap(),
+    val turnWebSourcesCache: Map<String, List<AgentWebSourceItem>> = emptyMap(),
     val errorMessage: String? = null,
     val noticeMessage: String? = null
 )
@@ -128,6 +130,7 @@ class AgentSessionCoordinator(
 
     private var pendingOperationId: String? = null
     private var pendingActionKey: String? = null
+    private val inFlightTurnWebSourceIds = mutableSetOf<String>()
     private var pendingActionOperationId: String? = null
     private var pendingRetryTaskId: String? = null
     private var pendingRetryOperationId: String? = null
@@ -924,7 +927,32 @@ class AgentSessionCoordinator(
         }
     }
 
-    suspend fun loadTurnTaskDetail(taskId: String): AgentTaskDto = repo.getAgentTask(taskId)
+    suspend fun loadTurnTaskDetail(taskId: String): AgentTaskDto {
+        val task = repo.getAgentTask(taskId)
+        val sources = AgentOutputParser.webSources(task.output)
+        _uiState.value = _uiState.value.copy(
+            turnWebSourcesCache = _uiState.value.turnWebSourcesCache + (taskId to sources)
+        )
+        return task
+    }
+
+    fun ensureTurnWebSources(taskId: String) {
+        if (taskId.isBlank() || _uiState.value.turnWebSourcesCache.containsKey(taskId)) return
+        if (!inFlightTurnWebSourceIds.add(taskId)) return
+        scope.launch {
+            try {
+                val task = repo.getAgentTask(taskId)
+                val sources = AgentOutputParser.webSources(task.output)
+                _uiState.value = _uiState.value.copy(
+                    turnWebSourcesCache = _uiState.value.turnWebSourcesCache + (taskId to sources)
+                )
+            } catch (_: Throwable) {
+                // Keep Timeline fallback quiet if historical task detail cannot be loaded
+            } finally {
+                inFlightTurnWebSourceIds.remove(taskId)
+            }
+        }
+    }
 
     suspend fun requestInstantDraftPreview(draftId: String): Pair<String, String> {
         _uiState.value = _uiState.value.copy(isPreparingPreview = true, errorMessage = null)
@@ -1113,6 +1141,7 @@ class AgentSessionCoordinator(
         pendingRetryOperationId = null
         lastSyncedReplyLength = 0
         webSearchByConversation.clear()
+        inFlightTurnWebSourceIds.clear()
         _uiState.value = AgentUiState()
     }
 

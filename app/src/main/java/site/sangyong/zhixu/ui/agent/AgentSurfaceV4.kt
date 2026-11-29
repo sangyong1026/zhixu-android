@@ -1,5 +1,7 @@
 package site.sangyong.zhixu.ui.agent
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -57,6 +59,7 @@ import com.composables.icons.lucide.ArrowUpDown
 import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.ChevronDown
 import com.composables.icons.lucide.ChevronUp
+import com.composables.icons.lucide.ExternalLink
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Sparkles
 import kotlinx.coroutines.launch
@@ -75,6 +78,7 @@ import site.sangyong.zhixu.core.ui.ZhixuHairline
 import site.sangyong.zhixu.core.ui.ZhixuLightButton
 import site.sangyong.zhixu.core.ui.ZhixuPrimaryButton
 import site.sangyong.zhixu.data.model.AGENT_A2UI_CATALOG_V4
+import site.sangyong.zhixu.data.model.AgentWebSourceItem
 import java.math.BigDecimal
 import kotlin.math.floor
 
@@ -141,6 +145,54 @@ data class A2uiTimelineSpec(
     val title: String,
     val items: List<A2uiTimelineMilestone>
 ) : A2uiV4ComponentSpec
+
+internal data class TimelineSourceBadge(
+    val refId: String,
+    val label: String,
+    val url: String? = null
+)
+
+internal fun resolveTimelineSourceBadges(
+    sourceRefs: List<String>,
+    webSourcesById: Map<String, AgentWebSourceItem>
+): List<TimelineSourceBadge> {
+    if (sourceRefs.isEmpty()) return emptyList()
+    return sourceRefs.mapNotNull { rawRef ->
+        val ref = rawRef.trim()
+        if (ref.isEmpty() || ref.equals("general", ignoreCase = true)) {
+            return@mapNotNull null
+        }
+        val matched = webSourcesById[ref]
+        if (matched != null) {
+            TimelineSourceBadge(
+                refId = ref,
+                label = matched.title.trim().ifBlank { matched.host.ifBlank { matched.url } },
+                url = matched.url
+            )
+        } else {
+            TimelineSourceBadge(
+                refId = ref,
+                label = "来源 $ref",
+                url = null
+            )
+        }
+    }
+}
+
+internal fun timelineHasExternalSourceRefs(
+    surfaces: List<AgentSurfaceBlock.DeclarativeSurface>
+): Boolean = surfaces.any { surface ->
+    surface.components.any { node ->
+        if (node.type != "Timeline") return@any false
+        val spec = parseAndValidateTimelineSpec(node.props) ?: return@any false
+        spec.items.any { item ->
+            item.sourceRefs.any { rawRef ->
+                val ref = rawRef.trim()
+                ref.isNotEmpty() && !ref.equals("general", ignoreCase = true)
+            }
+        }
+    }
+}
 
 private val STRICT_V4_KEY_REGEX = Regex("\\A[A-Za-z0-9_-]{1,32}\\z")
 private val FORBIDDEN_V4_KEYS = setOf("__proto__", "constructor", "prototype")
@@ -1140,7 +1192,15 @@ internal fun RenderNativeAccordionCard(spec: A2uiSectionGroupSpec) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun RenderNativeTimelineCard(spec: A2uiTimelineSpec) {
+internal fun RenderNativeTimelineCard(
+    spec: A2uiTimelineSpec,
+    webSources: List<AgentWebSourceItem> = emptyList(),
+    onOpenUrl: ((String) -> Unit)? = null
+) {
+    val context = LocalContext.current
+    val webSourcesById = remember(webSources) {
+        webSources.associateBy { it.id }
+    }
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = ZhixuColors.SheetWhite,
@@ -1230,23 +1290,69 @@ internal fun RenderNativeTimelineCard(spec: A2uiTimelineSpec) {
                                     lineHeight = 18.sp,
                                     color = ZhixuColors.InkPrimary
                                 )
-                                if (item.sourceRefs.isNotEmpty()) {
+                                val badges = resolveTimelineSourceBadges(item.sourceRefs, webSourcesById)
+                                if (badges.isNotEmpty()) {
                                     FlowRow(
                                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                                         verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        item.sourceRefs.forEach { ref ->
-                                            Surface(
-                                                shape = RoundedCornerShape(5.dp),
-                                                color = ZhixuColors.PanelBg,
-                                                border = BorderStroke(0.5.dp, ZhixuColors.Hairline)
-                                            ) {
-                                                Text(
-                                                    text = "来源 $ref",
-                                                    fontSize = 10.sp,
-                                                    color = ZhixuColors.InkMuted,
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                )
+                                        badges.forEach { badge ->
+                                            val url = badge.url
+                                            if (url != null) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = ZhixuColors.RedWash,
+                                                    border = BorderStroke(0.6.dp, ZhixuColors.RedWashBorder),
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .clickable {
+                                                            if (url.startsWith("http://") || url.startsWith("https://")) {
+                                                                if (onOpenUrl != null) {
+                                                                    onOpenUrl(url)
+                                                                } else {
+                                                                    runCatching {
+                                                                        context.startActivity(
+                                                                            Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Lucide.ExternalLink,
+                                                            contentDescription = null,
+                                                            tint = ZhixuColors.CinnabarRed,
+                                                            modifier = Modifier.size(10.dp)
+                                                        )
+                                                        Text(
+                                                            text = badge.label,
+                                                            fontSize = 10.5.sp,
+                                                            fontWeight = FontWeight.Medium,
+                                                            color = ZhixuColors.CinnabarRed,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                            } else {
+                                                Surface(
+                                                    shape = RoundedCornerShape(5.dp),
+                                                    color = ZhixuColors.PanelBg,
+                                                    border = BorderStroke(0.5.dp, ZhixuColors.Hairline)
+                                                ) {
+                                                    Text(
+                                                        text = badge.label,
+                                                        fontSize = 10.sp,
+                                                        color = ZhixuColors.InkMuted,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                     }

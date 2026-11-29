@@ -475,6 +475,9 @@ fun AgentScreen(
                                 turn = turn,
                                 isLoadingResults = inspectedLoadingId == turn.id,
                                 canFollowUpUiContext = canFollowUpUi,
+                                webSources = state.turnWebSourcesCache[turn.id].orEmpty(),
+                                hasCachedWebSources = state.turnWebSourcesCache.containsKey(turn.id),
+                                onEnsureWebSources = { coordinator.ensureTurnWebSources(turn.id) },
                                 onAttachUiContext = coordinator::attachUiContext,
                                 onViewResults = {
                                     scope.launch {
@@ -1150,6 +1153,9 @@ private fun HistoryTurnBlock(
     turn: AgentTurnDto,
     isLoadingResults: Boolean,
     canFollowUpUiContext: Boolean,
+    webSources: List<AgentWebSourceItem> = emptyList(),
+    hasCachedWebSources: Boolean = false,
+    onEnsureWebSources: () -> Unit = {},
     onAttachUiContext: (SelectedUiContextChip) -> Unit,
     onViewResults: () -> Unit
 ) {
@@ -1180,13 +1186,23 @@ private fun HistoryTurnBlock(
             val surfaces = remember(turn.a2uiSurfaces) {
                 AgentSurfaceAssembler.declarativeSurfaces(turn.a2uiSurfaces)
             }
+            val needsTimelineWebSources = remember(surfaces) {
+                timelineHasExternalSourceRefs(surfaces)
+            }
+            val mayHaveWebSources = turn.webSourceCount == null || turn.webSourceCount > 0
+            LaunchedEffect(turn.id, needsTimelineWebSources, hasCachedWebSources, mayHaveWebSources) {
+                if (needsTimelineWebSources && !hasCachedWebSources && mayHaveWebSources) {
+                    onEnsureWebSources()
+                }
+            }
             surfaces.forEach { surface ->
                 ZhixuDeclarativeSurfaceCard(
                     surface = surface,
                     onSurfaceAction = null,
                     sourceTaskId = turn.id,
                     canFollowUpUiContext = canFollowUpUiContext,
-                    onAttachUiContext = onAttachUiContext
+                    onAttachUiContext = onAttachUiContext,
+                    webSources = webSources
                 )
             }
 
@@ -1260,6 +1276,10 @@ private fun ActiveTaskTurnBlock(
             baseUrl = baseUrl,
             liveSurfaces = liveSurfaces
         )
+    }
+
+    val taskWebSources = remember(task.output) {
+        AgentOutputParser.webSources(task.output)
     }
 
     val copyableMarkdown = blocks.filterIsInstance<AgentSurfaceBlock.MarkdownProse>()
@@ -1378,7 +1398,8 @@ private fun ActiveTaskTurnBlock(
                             isSubmitting = isSending,
                             sourceTaskId = task.id,
                             canFollowUpUiContext = canFollowUpUiContext,
-                            onAttachUiContext = onAttachUiContext
+                            onAttachUiContext = onAttachUiContext,
+                            webSources = taskWebSources
                         )
                     }
                 }

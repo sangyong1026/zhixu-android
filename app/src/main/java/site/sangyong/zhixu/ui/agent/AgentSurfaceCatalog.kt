@@ -357,7 +357,9 @@ fun ZhixuDeclarativeSurfaceCard(
     isSubmitting: Boolean = false,
     sourceTaskId: String? = null,
     canFollowUpUiContext: Boolean = false,
-    onAttachUiContext: ((SelectedUiContextChip) -> Unit)? = null
+    onAttachUiContext: ((SelectedUiContextChip) -> Unit)? = null,
+    webSources: List<AgentWebSourceItem> = emptyList(),
+    onOpenUrl: ((String) -> Unit)? = null
 ) {
     val formFields = remember(surface) { extractFormFields(surface.components) }
     val submitted = remember(surface.dataModel) { parseSubmittedState(surface.dataModel) }
@@ -384,7 +386,9 @@ fun ZhixuDeclarativeSurfaceCard(
             chartOrderById = chartOrderById,
             sourceTaskId = sourceTaskId,
             canFollowUpUiContext = canFollowUpUiContext,
-            onAttachUiContext = onAttachUiContext
+            onAttachUiContext = onAttachUiContext,
+            webSources = webSources,
+            onOpenUrl = onOpenUrl
         )
         return
     }
@@ -427,7 +431,9 @@ fun ZhixuDeclarativeSurfaceCard(
                     chartOrderById = chartOrderById,
                     sourceTaskId = sourceTaskId,
                     canFollowUpUiContext = canFollowUpUiContext,
-                    onAttachUiContext = onAttachUiContext
+                    onAttachUiContext = onAttachUiContext,
+                    webSources = webSources,
+                    onOpenUrl = onOpenUrl
                 )
             }
         }
@@ -450,6 +456,8 @@ private fun RenderCatalogNode(
     sourceTaskId: String? = null,
     canFollowUpUiContext: Boolean = false,
     onAttachUiContext: ((SelectedUiContextChip) -> Unit)? = null,
+    webSources: List<AgentWebSourceItem> = emptyList(),
+    onOpenUrl: ((String) -> Unit)? = null,
     depth: Int = 0
 ) {
     if (depth > 4) return
@@ -469,7 +477,7 @@ private fun RenderCatalogNode(
                     RenderChildren(
                         surfaceId, props["children"] as? JsonArray, onSurfaceAction,
                         isSubmitting, formFields, submitted, isFormInteractive, formDraft, onUpdateFormField, chartOrderById,
-                        sourceTaskId, canFollowUpUiContext, onAttachUiContext, depth + 1
+                        sourceTaskId, canFollowUpUiContext, onAttachUiContext, webSources, onOpenUrl, depth + 1
                     )
                 }
             }
@@ -480,7 +488,7 @@ private fun RenderCatalogNode(
                 RenderChildren(
                     surfaceId, props["children"] as? JsonArray, onSurfaceAction,
                     isSubmitting, formFields, submitted, isFormInteractive, formDraft, onUpdateFormField, chartOrderById,
-                    sourceTaskId, canFollowUpUiContext, onAttachUiContext, depth + 1
+                    sourceTaskId, canFollowUpUiContext, onAttachUiContext, webSources, onOpenUrl, depth + 1
                 )
             }
         }
@@ -493,7 +501,7 @@ private fun RenderCatalogNode(
                 RenderChildren(
                     surfaceId, props["children"] as? JsonArray, onSurfaceAction,
                     isSubmitting, formFields, submitted, isFormInteractive, formDraft, onUpdateFormField, chartOrderById,
-                    sourceTaskId, canFollowUpUiContext, onAttachUiContext, depth + 1
+                    sourceTaskId, canFollowUpUiContext, onAttachUiContext, webSources, onOpenUrl, depth + 1
                 )
             }
         }
@@ -692,7 +700,11 @@ private fun RenderCatalogNode(
 
         "Timeline" -> {
             val spec = parseAndValidateTimelineSpec(props) ?: return
-            RenderNativeTimelineCard(spec = spec)
+            RenderNativeTimelineCard(
+                spec = spec,
+                webSources = webSources,
+                onOpenUrl = onOpenUrl
+            )
         }
 
         "Button" -> {
@@ -794,6 +806,8 @@ private fun RenderChildren(
     sourceTaskId: String?,
     canFollowUpUiContext: Boolean,
     onAttachUiContext: ((SelectedUiContextChip) -> Unit)?,
+    webSources: List<AgentWebSourceItem>,
+    onOpenUrl: ((String) -> Unit)?,
     depth: Int
 ) {
     if (depth > 4) return
@@ -818,6 +832,8 @@ private fun RenderChildren(
             sourceTaskId = sourceTaskId,
             canFollowUpUiContext = canFollowUpUiContext,
             onAttachUiContext = onAttachUiContext,
+            webSources = webSources,
+            onOpenUrl = onOpenUrl,
             depth = depth
         )
     }

@@ -26,6 +26,7 @@ import site.sangyong.zhixu.data.model.AgentMessagePayloadBuilder
 import site.sangyong.zhixu.data.model.AgentUiContextPayload
 import site.sangyong.zhixu.data.model.AgentUiContextValidator
 import site.sangyong.zhixu.data.model.AgentUserActionPayload
+import site.sangyong.zhixu.data.model.AgentWebSourceItem
 import site.sangyong.zhixu.data.network.InMemoryAuthStateStore
 import site.sangyong.zhixu.data.network.ZhixuNetworkClient
 
@@ -326,6 +327,89 @@ class AgentSurfaceV4Test {
             JsonPrimitive("bad\uD800char")
         ).jsonObject
         assertNull(validateV4ResearchSnapshot(withLoneSurrogate))
+    }
+
+    @Test
+    fun `resolveTimelineSourceBadges hides general, resolves web sources, and keeps unmatched refs`() {
+        val webSources = listOf(
+            AgentWebSourceItem(
+                id = "web_1",
+                url = "https://arxiv.org/abs/1706.03762",
+                title = "Attention Is All You Need",
+                readCharacters = 1200,
+                totalCharacters = 3000,
+                partial = true,
+                reused = false,
+                excerpt = "",
+                retrievedAt = 1.0
+            ),
+            AgentWebSourceItem(
+                id = "web_blank",
+                url = "https://example.org/docs/roadmap",
+                title = "   ",
+                readCharacters = 500,
+                totalCharacters = 500,
+                partial = false,
+                reused = false,
+                excerpt = "",
+                retrievedAt = 2.0
+            )
+        ).associateBy { it.id }
+
+        val badges = resolveTimelineSourceBadges(
+            sourceRefs = listOf("general", " GENERAL ", "web_1", "web_blank", "p1-1", ""),
+            webSourcesById = webSources
+        )
+
+        assertEquals(
+            listOf(
+                TimelineSourceBadge(
+                    refId = "web_1",
+                    label = "Attention Is All You Need",
+                    url = "https://arxiv.org/abs/1706.03762"
+                ),
+                TimelineSourceBadge(
+                    refId = "web_blank",
+                    label = "example.org",
+                    url = "https://example.org/docs/roadmap"
+                ),
+                TimelineSourceBadge(
+                    refId = "p1-1",
+                    label = "来源 p1-1",
+                    url = null
+                )
+            ),
+            badges
+        )
+    }
+
+    @Test
+    fun `timelineHasExternalSourceRefs detects non-general timeline references only`() {
+        val timelineObj = json.parseToJsonElement(
+            checkNotNull(javaClass.getResource("/a2ui-timeline.json")).readText()
+        ).jsonObject
+
+        val generalOnly = applyJsonPointer(
+            applyJsonPointer(
+                applyJsonPointer(timelineObj, "/components/0/items/0/sourceRefs", JsonArray(listOf(JsonPrimitive("general")))),
+                "/components/0/items/1/sourceRefs",
+                JsonArray(listOf(JsonPrimitive("general")))
+            ),
+            "/components/0/items/2/sourceRefs",
+            JsonArray(listOf(JsonPrimitive("GENERAL")))
+        ).jsonObject
+
+        val generalSurfaces = AgentSurfaceAssembler.declarativeSurfaces(listOf(generalOnly))
+        assertFalse(timelineHasExternalSourceRefs(generalSurfaces))
+
+        val externalSurfaces = AgentSurfaceAssembler.declarativeSurfaces(listOf(timelineObj))
+        assertTrue(timelineHasExternalSourceRefs(externalSurfaces))
+
+        val tableObj = json.parseToJsonElement(
+            checkNotNull(javaClass.getResource("/a2ui-data-table.json")).readText()
+        ).jsonObject
+        val tableSurfaces = AgentSurfaceAssembler.declarativeSurfaces(listOf(tableObj))
+        assertFalse(timelineHasExternalSourceRefs(tableSurfaces))
     }
 
     private fun applyJsonPointer(root: JsonElement, pointer: String, value: JsonElement): JsonElement {
