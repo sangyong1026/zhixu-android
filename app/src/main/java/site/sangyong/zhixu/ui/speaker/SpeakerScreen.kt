@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,8 +55,10 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -65,8 +68,12 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -92,6 +99,8 @@ import com.composables.icons.lucide.RotateCcw
 import com.composables.icons.lucide.SlidersHorizontal
 import com.composables.icons.lucide.WifiOff
 import com.composables.icons.lucide.X
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import me.saket.telephoto.zoomable.ZoomSpec
 import me.saket.telephoto.zoomable.rememberZoomableState
@@ -104,6 +113,7 @@ import site.sangyong.zhixu.core.ui.ZhixuLightButton
 import site.sangyong.zhixu.data.pdf.NativePdfDocument
 import java.io.ByteArrayInputStream
 import java.io.File
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sign
 
@@ -151,7 +161,7 @@ fun SpeakerScreen(
 
     // Reset scroll & zoom ONLY when scrollResetNonce advances (page/source change; NEVER on same-PDF slide changes!)
     LaunchedEffect(state.scrollResetNonce) {
-        if (state.scrollResetNonce > 0) {
+        if (state.scrollResetNonce > 0 && !state.isPdfMode) {
             scrollState.scrollTo(0)
             runCatching { zoomableState.resetZoom(androidx.compose.animation.core.snap()) }
         }
@@ -526,67 +536,190 @@ fun SpeakerScreen(
                     }
                 }
                 state.isPdfMode -> {
-                    val currentPageIdx = (state.documentPage - 1).coerceAtLeast(0)
-                    val isZoomed = (zoomableState.zoomFraction ?: 0f) > 0.08f
-                    val renderWidth = appSettings.pdfRenderQuality.computeRenderWidth(viewportWidthPx, isZoomed)
-
-                    val pageBitmap by produceState<Bitmap?>(initialValue = null, pdfDoc, currentPageIdx, renderWidth) {
-                        value = if (pdfDoc != null && currentPageIdx in 0 until pdfDoc.pageCount) {
-                            runCatching { pdfDoc.renderPage(currentPageIdx, renderWidth) }.getOrNull()
-                        } else null
-                    }
-                    val aspect by produceState(initialValue = 0.72f, pdfDoc, currentPageIdx) {
-                        value = pdfDoc?.getPageAspectRatio(currentPageIdx) ?: 0.72f
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .zoomable(state = zoomableState)
-                            .verticalScroll(scrollState)
-                            .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 80.dp),
-                        contentAlignment = Alignment.TopCenter
-                    ) {
-                        if (state.pdfLoadError != null && pageBitmap == null) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = ZhixuColors.SheetWhite,
-                                border = BorderStroke(1.dp, ZhixuColors.Hairline),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = state.pdfLoadError ?: "PDF 暂时无法读取",
-                                    color = ZhixuColors.CinnabarRed,
-                                    fontSize = 13.sp,
-                                    modifier = Modifier.padding(16.dp)
-                                )
-                            }
-                        } else if (pageBitmap == null) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = Color.White,
-                                border = BorderStroke(1.dp, ZhixuColors.Hairline),
+                    when {
+                        state.pdfLoadError != null && pdfDoc == null -> {
+                            Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .aspectRatio(aspect.coerceIn(0.45f, 1.8f))
+                                    .fillMaxSize()
+                                    .padding(16.dp),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    CircularProgressIndicator(color = ZhixuColors.CinnabarRed, modifier = Modifier.size(28.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = ZhixuColors.SheetWhite,
+                                    border = BorderStroke(1.dp, ZhixuColors.Hairline),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(18.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(
+                                            text = state.pdfLoadError ?: "PDF 暂时无法读取",
+                                            color = ZhixuColors.CinnabarRed,
+                                            fontSize = 13.sp
+                                        )
+                                        ZhixuLightButton(onClick = viewModel::retryLoadSource, activeTint = true) {
+                                            Text("重试读取", fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
                                 }
                             }
-                        } else {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = Color.White,
-                                border = BorderStroke(1.dp, ZhixuColors.Hairline),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Image(
-                                    bitmap = pageBitmap!!.asImageBitmap(),
-                                    contentDescription = "PDF 第 ${state.documentPage} 页",
-                                    contentScale = ContentScale.FillWidth,
-                                    modifier = Modifier.fillMaxWidth()
+                        }
+                        pdfDoc == null -> {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(color = ZhixuColors.CinnabarRed, modifier = Modifier.size(28.dp))
+                            }
+                        }
+                        else -> {
+                            key(state.localPdfPath, pdfDoc) {
+                                val totalPdfPages = pdfDoc.pageCount.coerceAtLeast(1)
+                                val pdfListState = rememberLazyListState(
+                                    initialFirstVisibleItemIndex = (state.documentPage - 1).coerceIn(0, totalPdfPages - 1)
                                 )
+                                val pageAspects = remember(pdfDoc) { mutableStateMapOf<Int, Float>() }
+                                val isZoomed = (zoomableState.zoomFraction ?: 0f) > 0.04f
+                                val isHighResZoom = (zoomableState.zoomFraction ?: 0f) > 0.08f
+                                val renderWidth = appSettings.pdfRenderQuality.computeRenderWidth(viewportWidthPx, isHighResZoom)
+                                var isProgrammaticJump by remember(pdfDoc) { mutableStateOf(false) }
+                                var userHasScrolled by remember(pdfDoc) { mutableStateOf(false) }
+
+                                LaunchedEffect(state.scrollResetNonce) {
+                                    if (state.scrollResetNonce > 0) {
+                                        isProgrammaticJump = true
+                                        userHasScrolled = false
+                                        try {
+                                            runCatching { zoomableState.resetZoom(androidx.compose.animation.core.snap()) }
+                                            pdfListState.scrollToItem((state.documentPage - 1).coerceIn(0, totalPdfPages - 1))
+                                        } finally {
+                                            isProgrammaticJump = false
+                                        }
+                                    }
+                                }
+
+                                LaunchedEffect(pdfListState) {
+                                    snapshotFlow { pdfListState.isScrollInProgress }
+                                        .collect { inProgress ->
+                                            if (inProgress && !isProgrammaticJump) {
+                                                userHasScrolled = true
+                                            }
+                                        }
+                                }
+
+                                LaunchedEffect(pdfListState, totalPdfPages) {
+                                    snapshotFlow {
+                                        val info = pdfListState.layoutInfo
+                                        val visible = info.visibleItemsInfo
+                                        if (visible.isEmpty()) return@snapshotFlow null
+                                        val centerY = (info.viewportStartOffset + info.viewportEndOffset) / 2f
+                                        visible.minByOrNull { item ->
+                                            abs((item.offset + item.size / 2f) - centerY)
+                                        }?.index?.plus(1)
+                                    }
+                                        .mapNotNull { it }
+                                        .distinctUntilChanged()
+                                        .collect { visiblePage ->
+                                            if (userHasScrolled && !isProgrammaticJump) {
+                                                viewModel.onPdfPageScrolled(visiblePage, totalPdfPages)
+                                            }
+                                        }
+                                }
+
+                                val pdfAutoCollapseConnection = remember(
+                                    pdfListState,
+                                    zoomableState,
+                                    appSettings.speakerAutoCollapse,
+                                    collapseThresholdPx,
+                                    expandThresholdPx
+                                ) {
+                                    var accum = 0f
+                                    object : NestedScrollConnection {
+                                        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                                            if (!appSettings.speakerAutoCollapse || (zoomableState.zoomFraction ?: 0f) > 0.02f) {
+                                                accum = 0f
+                                                return Offset.Zero
+                                            }
+                                            val dy = -available.y
+                                            if (dy == 0f) return Offset.Zero
+                                            accum = if (sign(dy) == sign(accum)) accum + dy else dy
+                                            val atVeryTop = pdfListState.firstVisibleItemIndex == 0 &&
+                                                pdfListState.firstVisibleItemScrollOffset <= 8
+                                            if (!auxExpanded && (atVeryTop || accum <= -expandThresholdPx)) {
+                                                auxExpanded = true
+                                                accum = 0f
+                                            } else if (auxExpanded && accum >= collapseThresholdPx) {
+                                                auxExpanded = false
+                                                accum = 0f
+                                            }
+                                            return Offset.Zero
+                                        }
+                                    }
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .zoomable(state = zoomableState)
+                                ) {
+                                    LazyColumn(
+                                        state = pdfListState,
+                                        userScrollEnabled = !isZoomed,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .nestedScroll(pdfAutoCollapseConnection),
+                                        contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 84.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        items(totalPdfPages, key = { it }) { pageIdx ->
+                                            val pageNumber = pageIdx + 1
+                                            val aspect = pageAspects[pageIdx] ?: 0.72f
+                                            LaunchedEffect(pdfDoc, pageIdx) {
+                                                if (!pageAspects.containsKey(pageIdx)) {
+                                                    pageAspects[pageIdx] = pdfDoc.getPageAspectRatio(pageIdx)
+                                                }
+                                            }
+                                            val pageBitmap by produceState<Bitmap?>(
+                                                initialValue = null,
+                                                pdfDoc,
+                                                pageIdx,
+                                                renderWidth
+                                            ) {
+                                                value = if (pageIdx in 0 until pdfDoc.pageCount) {
+                                                    runCatching { pdfDoc.renderPage(pageIdx, renderWidth) }.getOrNull()
+                                                } else null
+                                            }
+
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = Color.White,
+                                                border = BorderStroke(1.dp, ZhixuColors.Hairline),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                if (pageBitmap == null) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .aspectRatio(aspect.coerceIn(0.45f, 1.8f)),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        CircularProgressIndicator(
+                                                            color = ZhixuColors.CinnabarRed,
+                                                            modifier = Modifier.size(26.dp)
+                                                        )
+                                                    }
+                                                } else {
+                                                    Image(
+                                                        bitmap = pageBitmap!!.asImageBitmap(),
+                                                        contentDescription = "PDF 第 $pageNumber 页",
+                                                        contentScale = ContentScale.FillWidth,
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

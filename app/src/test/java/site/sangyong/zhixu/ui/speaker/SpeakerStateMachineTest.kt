@@ -219,4 +219,42 @@ class SpeakerStateMachineTest {
         assertTrue(st.activeNotice is SpeakerNotice.UnmappedSource)
         assertTrue(st.activeNotice!!.dismissible)
     }
+
+    @Test
+    fun vertical_pdf_scroll_detaches_to_free_browse_without_resetting_scroll_and_resumes_cleanly() {
+        val notes = sampleNotes(initialPage = 0)
+        var st = SpeakerStateMachine.onNotesLoaded(SpeakerState(), notes, "pdf1", { false }, emptySet())
+        assertEquals(1, st.documentPage)
+        assertTrue(st.following)
+        assertEquals(0, st.scrollResetNonce)
+
+        // Scrolling on same mapped PDF page keeps following=true and scrollResetNonce=0
+        st = SpeakerStateMachine.onPdfPageScrolled(st, page1Based = 1, totalPdfPages = 12)
+        assertTrue(st.following)
+        assertEquals(0, st.scrollResetNonce)
+
+        // User scrolls vertically to PDF page 3 -> updates documentPage, detaches to FREE_BROWSE, NO scrollResetNonce bump
+        st = SpeakerStateMachine.onPdfPageScrolled(st, page1Based = 3, totalPdfPages = 12)
+        assertEquals(3, st.documentPage)
+        assertEquals("pdf:pdf1:3", st.displayedPageKey)
+        assertFalse(st.following)
+        assertEquals(SyncBadgeMode.FREE_BROWSE, st.syncBadgeMode)
+        assertTrue(st.showReturnFab)
+        assertEquals(0, st.scrollResetNonce)
+
+        // Tapping Return FAB resumes desktop slide 1 (PDF page 1) and bumps scrollResetNonce so LazyColumn jumps back
+        st = SpeakerStateMachine.onResumeFollow(st)
+        assertTrue(st.following)
+        assertEquals(1, st.documentPage)
+        assertEquals(1, st.scrollResetNonce)
+        assertFalse(st.showReturnFab)
+
+        // Independent / unmapped PDF vertical scrolling updates page cleanly without scrollResetNonce bump
+        var ind = SpeakerStateMachine.onNotesLoaded(SpeakerState(), notes, "pdf2", { false }, emptySet())
+        assertEquals(1, ind.documentPage)
+        ind = SpeakerStateMachine.onPdfPageScrolled(ind, page1Based = 4, totalPdfPages = 6)
+        assertEquals(4, ind.documentPage)
+        assertEquals("pdf:pdf2:4", ind.displayedPageKey)
+        assertEquals(0, ind.scrollResetNonce)
+    }
 }

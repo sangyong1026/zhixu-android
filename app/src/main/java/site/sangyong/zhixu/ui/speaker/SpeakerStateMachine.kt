@@ -383,6 +383,33 @@ object SpeakerStateMachine {
     fun onDismissUnmappedNotice(prev: SpeakerState): SpeakerState =
         prev.copy(dismissedNoticeSourceIds = prev.dismissedNoticeSourceIds + prev.selectedSourceId)
 
+    fun onPdfPageScrolled(prev: SpeakerState, page1Based: Int, totalPdfPages: Int? = null): SpeakerState {
+        val src = prev.selectedSource ?: return prev
+        if (!src.isPdf) return prev
+        val maxPages = (totalPdfPages ?: src.pages ?: 1).coerceAtLeast(1)
+        val clamped = page1Based.coerceIn(1, maxPages)
+        if (clamped == prev.documentPage) return prev
+
+        val notes = prev.notes
+        val slideId = notes?.slides?.getOrNull(prev.localSlideIndex)?.id
+        val mappedPage = if (!prev.independentReading && src.hasAnyMapping && slideId != null) {
+            src.mappedPdfPageForSlide(slideId)?.coerceIn(1, maxPages)
+        } else {
+            null
+        }
+        val nextFollowing = if (!prev.isEffectivelyIndependent && prev.following && mappedPage != null && clamped != mappedPage) {
+            false
+        } else {
+            prev.following
+        }
+        val nextKey = computePageKey(src, slideId, clamped, prev.activeHtmlAnchor)
+        return prev.copy(
+            documentPage = clamped,
+            following = nextFollowing,
+            displayedPageKey = nextKey
+        )
+    }
+
     fun onNetworkPaused(prev: SpeakerState): SpeakerState =
         prev.copy(online = false)
 

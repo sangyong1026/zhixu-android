@@ -186,6 +186,10 @@ class SpeakerViewModel(
         _state.value = SpeakerStateMachine.onLocalMove(_state.value, delta)
     }
 
+    fun onPdfPageScrolled(page1Based: Int, totalPdfPages: Int? = null) {
+        _state.value = SpeakerStateMachine.onPdfPageScrolled(_state.value, page1Based, totalPdfPages)
+    }
+
     fun selectSource(sourceId: String) {
         val notes = _state.value.notes ?: return
         viewModelScope.launch {
