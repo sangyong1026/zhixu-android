@@ -107,12 +107,10 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
-    // Mature open-source libraries (no reinvented gestures, icons, PDF text boxes, or image loading)
-    implementation("com.composables:icons-lucide-android:1.1.0")
+    // Mature open-source libraries (icons-lucide and jlatexmath are provided via :shared)
     implementation("me.saket.telephoto:zoomable-android:0.14.0")
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
-    implementation("ru.noties:jlatexmath-android:0.2.0")
 
     // Networking & persistence
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

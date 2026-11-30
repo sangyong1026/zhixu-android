@@ -1,10 +1,5 @@
 package site.sangyong.zhixu.ui.agent
 
-import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.net.Uri
-import android.util.LruCache
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -41,11 +36,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -67,35 +60,10 @@ import androidx.compose.ui.unit.sp
 import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.Copy
 import com.composables.icons.lucide.Lucide
-import ru.noties.jlatexmath.JLatexMathDrawable
+import site.sangyong.zhixu.core.platform.rememberPlatformUrlOpener
+import site.sangyong.zhixu.core.platform.renderPlatformLatexImage
 import site.sangyong.zhixu.core.theme.ZhixuColors
 import site.sangyong.zhixu.core.theme.ZhixuSerif
-
-private object LatexBitmapCache {
-    private val cache = object : LruCache<String, Bitmap>(96) {}
-
-    fun render(latex: String, textSizePx: Float, colorArgb: Int): Bitmap? {
-        val clean = latex.trim()
-        if (clean.isEmpty()) return null
-        val key = "$clean|${textSizePx.toInt()}|$colorArgb"
-        cache.get(key)?.let { return it }
-        return runCatching {
-            val drawable = JLatexMathDrawable.builder(clean)
-                .textSize(textSizePx)
-                .color(colorArgb)
-                .padding(4)
-                .build()
-            val w = drawable.intrinsicWidth.coerceIn(1, 3600)
-            val h = drawable.intrinsicHeight.coerceIn(1, 1600)
-            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bmp)
-            drawable.setBounds(0, 0, w, h)
-            drawable.draw(canvas)
-            cache.put(key, bmp)
-            bmp
-        }.getOrNull()
-    }
-}
 
 @Composable
 fun AgentMarkdownContent(
@@ -110,13 +78,13 @@ fun AgentMarkdownContent(
     onOpenAgentFile: ((String) -> Unit)? = null
 ) {
     val blocks = remember(markdown) { AgentMarkdownParser.parse(markdown) }
-    val context = LocalContext.current
+    val openPlatformUrl = rememberPlatformUrlOpener()
     val handleUrl: (String) -> Unit = { url ->
         if (allowExternalLinks) {
             if (isAgentFileApiPath(url) && onOpenAgentFile != null) {
                 onOpenAgentFile(url.trim())
             } else {
-                openExternalUrl(context, url)
+                openPlatformUrl(url)
             }
         }
     }
@@ -281,7 +249,7 @@ private fun hasInlineMath(inlines: List<MarkdownInline>): Boolean {
 }
 
 @Composable
-internal fun RichInlineText(
+fun RichInlineText(
     inlines: List<MarkdownInline>,
     style: TextStyle,
     modifier: Modifier = Modifier,
@@ -342,7 +310,7 @@ private fun RichInlineTextInner(
             for (item in items) {
                 when (item) {
                     is MarkdownInline.Math -> {
-                        val bmp = LatexBitmapCache.render(item.latex, inlineTextPx, colorArgb)
+                        val bmp = renderPlatformLatexImage(item.latex, inlineTextPx, colorArgb)
                         if (bmp != null) {
                             val key = "math_${mathIdx++}"
                             val scale = if (maxMathWidthPx.isFinite() && bmp.width > maxMathWidthPx && maxMathWidthPx > 0f) {
@@ -360,7 +328,7 @@ private fun RichInlineTextInner(
                                 )
                             ) {
                                 Image(
-                                    bitmap = bmp.asImageBitmap(),
+                                    bitmap = bmp,
                                     contentDescription = item.latex,
                                     contentScale = ContentScale.FillBounds,
                                     modifier = Modifier.fillMaxWidth()
@@ -478,7 +446,7 @@ private fun RichInlineTextInner(
                         }
                     }
                     is MarkdownInline.Math -> {
-                        val bmp = LatexBitmapCache.render(item.latex, inlineTextPx, colorArgb)
+                        val bmp = renderPlatformLatexImage(item.latex, inlineTextPx, colorArgb)
                         if (bmp != null) {
                             val key = "math_${mathIdx++}"
                             appendInlineContent(key, alternateText = item.latex)
@@ -575,7 +543,7 @@ private fun MarkdownMathBlock(latex: String) {
     val textSizePx = with(density) { 17.sp.toPx() }
     val colorArgb = ZhixuColors.InkPrimary.toArgb()
     val bmp = remember(latex, textSizePx, colorArgb) {
-        LatexBitmapCache.render(latex, textSizePx, colorArgb)
+        renderPlatformLatexImage(latex, textSizePx, colorArgb)
     }
 
     val shape = RoundedCornerShape(12.dp)
@@ -599,7 +567,7 @@ private fun MarkdownMathBlock(latex: String) {
                 val wDp = with(density) { bmp.width.toDp() }
                 val hDp = with(density) { bmp.height.toDp() }
                 Image(
-                    bitmap = bmp.asImageBitmap(),
+                    bitmap = bmp,
                     contentDescription = latex,
                     modifier = Modifier.size(width = wDp, height = hDp)
                 )
@@ -699,11 +667,5 @@ private fun MarkdownTable(
                 }
             }
         }
-    }
-}
-
-private fun openExternalUrl(context: android.content.Context, url: String) {
-    runCatching {
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
     }
 }

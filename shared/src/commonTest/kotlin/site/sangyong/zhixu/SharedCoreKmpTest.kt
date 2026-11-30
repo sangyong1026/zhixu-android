@@ -6,6 +6,10 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import site.sangyong.zhixu.core.theme.DarkZhixuPalette
+import site.sangyong.zhixu.core.theme.LightZhixuPalette
 import site.sangyong.zhixu.core.util.containsDisallowedUnicodeControl
 import site.sangyong.zhixu.core.util.extractUrlHost
 import site.sangyong.zhixu.core.util.formatFixed2Trimmed
@@ -16,9 +20,15 @@ import site.sangyong.zhixu.data.model.AgentSseEvent
 import site.sangyong.zhixu.data.network.ZhixuSseParser
 import site.sangyong.zhixu.ui.agent.AgentMarkdownParser
 import site.sangyong.zhixu.ui.agent.AgentPageRangeParser
+import site.sangyong.zhixu.ui.agent.AgentSurfaceAssembler
 import site.sangyong.zhixu.ui.agent.BareMathPart
 import site.sangyong.zhixu.ui.agent.MarkdownBlock
+import site.sangyong.zhixu.ui.agent.computeChartScale
+import site.sangyong.zhixu.ui.agent.computeFlowchartLayout
+import site.sangyong.zhixu.ui.agent.parseAndValidateFlowchartSpec
+import site.sangyong.zhixu.ui.agent.parseChartSpec
 import site.sangyong.zhixu.ui.agent.splitBareMathParts
+import site.sangyong.zhixu.ui.agent.validateV4ResearchSnapshot
 
 class SharedCoreKmpTest {
 
@@ -72,5 +82,38 @@ class SharedCoreKmpTest {
 
         val vars = splitBareMathParts("L_D = w_j^i").filterIsInstance<BareMathPart.Variable>()
         assertEquals(2, vars.size)
+    }
+
+    @Test
+    fun a2uiV2V3V4SpecsAndThemePalettesRunInCommonTest() {
+        assertFalse(LightZhixuPalette.isDark)
+        assertTrue(DarkZhixuPalette.isDark)
+
+        val chartObj = Json.parseToJsonElement(
+            """{"title":"准确率对比","chartType":"bar","unit":"%","xLabels":["Baseline","Ours"],"series":[{"name":"Top-1","values":[72.4,81.6]}]}"""
+        ).jsonObject
+        val chartSpec = parseChartSpec(chartObj)
+        assertNotNull(chartSpec)
+        val scale = computeChartScale(chartSpec.chartType, chartSpec.series)
+        assertTrue(scale.maxVal >= 81.6)
+
+        val flowObj = Json.parseToJsonElement(
+            """{"title":"推理流程","nodes":[{"id":"n1","label":"输入","kind":"start","tone":"neutral"},{"id":"n2","label":"输出","kind":"end","tone":"accent"}],"edges":[{"from":"n1","to":"n2"}]}"""
+        ).jsonObject
+        val flowSpec = parseAndValidateFlowchartSpec(flowObj)
+        assertNotNull(flowSpec)
+        assertEquals(2, computeFlowchartLayout(flowSpec).layers.size)
+
+        val timelineSurface = Json.parseToJsonElement(
+            """{"id":1,"type":"createSurface","surfaceId":"t1_research","catalogId":"zhixu.paper.v4","dataModel":{},"components":[{"id":"tl_1","type":"Timeline","title":"演进脉络","items":[{"id":"m1","year":2017,"title":"Transformer","summary":"提出自注意力机制。","sourceRefs":["web_1"]},{"id":"m2","year":2020,"title":"GPT-3","summary":"验证大规模上下文学习。","sourceRefs":["web_2"]},{"id":"m3","year":2024,"title":"多模态代理","summary":"结合检索与结构化视图。","sourceRefs":["web_3"]}]}]}"""
+        ).jsonObject
+        assertNotNull(validateV4ResearchSnapshot(timelineSurface))
+
+        val statuses = AgentSurfaceAssembler.reduceSurfaceStatus(
+            currentStatuses = emptyMap(),
+            liveSurfaces = emptyMap(),
+            event = AgentSseEvent.SurfaceStatus(10, "t1_research", "Timeline", "building", "正在整理时间轴…")
+        )
+        assertEquals("building", statuses["t1_research"]?.state)
     }
 }

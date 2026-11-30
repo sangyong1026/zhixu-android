@@ -1346,8 +1346,8 @@ private fun ActiveTaskTurnBlock(
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Text(block.message, fontSize = 12.5.sp, color = ZhixuColors.CinnabarRed)
-                                if (!block.notice.isNullOrBlank()) {
-                                    Text(block.notice, fontSize = 11.5.sp, color = ZhixuColors.InkMuted)
+                                block.notice?.takeIf { it.isNotBlank() }?.let { noticeText ->
+                                    Text(noticeText, fontSize = 11.5.sp, color = ZhixuColors.InkMuted)
                                 }
                                 if (block.canRetry) {
                                     ZhixuPrimaryButton(

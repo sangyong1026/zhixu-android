@@ -39,21 +39,18 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.rememberGraphicsLayer
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.PlatformTextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -67,6 +64,8 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import site.sangyong.zhixu.core.platform.VisualCardFullscreenDialog
+import site.sangyong.zhixu.core.platform.rememberVisualPngSharer
 import site.sangyong.zhixu.core.theme.LightZhixuPalette
 import site.sangyong.zhixu.core.theme.LocalZhixuColors
 import site.sangyong.zhixu.core.theme.ZhixuColors
@@ -117,13 +116,13 @@ private val VALID_FLOW_NODE_KINDS = setOf("start", "step", "decision", "end")
 private val VALID_FLOW_TONES = setOf("neutral", "accent", "green")
 private val VALID_FLOW_EDGE_KINDS = setOf("normal", "branch", "loopback")
 
-internal fun isStrictSurfaceId(value: String): Boolean =
+fun isStrictSurfaceId(value: String): Boolean =
     !containsDisallowedControlChar(value) && STRICT_SURFACE_ID_REGEX.matches(value)
 
-internal fun isStrictComponentId(value: String): Boolean =
+fun isStrictComponentId(value: String): Boolean =
     !containsDisallowedControlChar(value) && STRICT_COMPONENT_ID_REGEX.matches(value)
 
-internal fun isStrictFlowNodeId(value: String): Boolean =
+fun isStrictFlowNodeId(value: String): Boolean =
     !containsDisallowedControlChar(value) && STRICT_FLOW_NODE_ID_REGEX.matches(value)
 
 private fun parseStrictSingleLine(el: JsonElement?, minLen: Int, maxLen: Int): String? {
@@ -141,7 +140,7 @@ private fun parseStrictSingleLine(el: JsonElement?, minLen: Int, maxLen: Int): S
  * reachability, acyclic forward DAG invariant, and loopback forward-ancestor checks.
  * Returns null if any constraint fails (discarding the entire v3 surface).
  */
-internal fun parseAndValidateFlowchartSpec(props: JsonObject): A2uiFlowchartSpec? {
+fun parseAndValidateFlowchartSpec(props: JsonObject): A2uiFlowchartSpec? {
     val title = parseStrictSingleLine(props["title"], 1, 100) ?: return null
     val subtitle = if (props.containsKey("subtitle")) {
         parseStrictSingleLine(props["subtitle"], 1, 120) ?: return null
@@ -313,7 +312,7 @@ internal fun parseAndValidateFlowchartSpec(props: JsonObject): A2uiFlowchartSpec
 /**
  * Deterministic longest-path layering over forward edges (excluding loopback).
  */
-internal fun computeFlowchartLayout(spec: A2uiFlowchartSpec): FlowchartLayerLayout {
+fun computeFlowchartLayout(spec: A2uiFlowchartSpec): FlowchartLayerLayout {
     val forwardAdj = spec.nodes.associate { it.id to mutableListOf<String>() }
     val indegree = spec.nodes.associate { it.id to 0 }.toMutableMap()
     spec.edges.filter { it.kind != "loopback" }.forEach { e ->
@@ -357,7 +356,7 @@ internal fun computeFlowchartLayout(spec: A2uiFlowchartSpec): FlowchartLayerLayo
     )
 }
 
-internal fun buildFlowchartAccessibilitySummary(
+fun buildFlowchartAccessibilitySummary(
     spec: A2uiFlowchartSpec,
     layout: FlowchartLayerLayout
 ): String {
@@ -435,7 +434,7 @@ private data class AnnotatedFlowPathItem(
 )
 
 @Composable
-internal fun RenderNativeFlowchartCard(
+fun RenderNativeFlowchartCard(
     spec: A2uiFlowchartSpec,
     canFollowUp: Boolean = false,
     onFollowUpNode: ((nodeId: String, nodeLabel: String) -> Unit)? = null
@@ -446,10 +445,11 @@ internal fun RenderNativeFlowchartCard(
     var isExporting by remember(spec) { mutableStateOf(false) }
     val summaryDesc = remember(spec, layout) { buildFlowchartAccessibilitySummary(spec, layout) }
     val density = LocalDensity.current
-    val context = LocalContext.current
+    val shareVisualPng = rememberVisualPngSharer()
     val themePalette = LocalZhixuColors.current
     val scope = rememberCoroutineScope()
     val captureLayer = rememberGraphicsLayer()
+    val textMeasurer = rememberTextMeasurer()
 
     val loopbacks = remember(spec) { spec.edges.filter { it.kind == "loopback" } }
     val adjacentEdges = remember(spec, layout) {
@@ -505,14 +505,13 @@ internal fun RenderNativeFlowchartCard(
         isExporting = true
         scope.launch {
             runCatching {
-                val bmp = captureLayer.toImageBitmap().asAndroidBitmap()
-                saveAndShareVisualPng(
-                    context = context,
-                    title = spec.title,
-                    subtitle = spec.subtitle,
-                    rawBitmap = bmp,
-                    density = density.density,
-                    isDark = themePalette.isDark
+                val img = captureLayer.toImageBitmap()
+                shareVisualPng(
+                    spec.title,
+                    spec.subtitle,
+                    img,
+                    density.density,
+                    themePalette.isDark
                 )
             }
             isExporting = false
@@ -563,23 +562,18 @@ internal fun RenderNativeFlowchartCard(
                 map
             }
 
-            val edgeTextPx = with(density) { 10.sp.toPx() }
-            val badgeTextPx = with(density) { 10.5.sp.toPx() }
-            val edgeTextPaint = remember(edgeTextPx) {
-                android.graphics.Paint().apply {
-                    isAntiAlias = true
-                    textSize = edgeTextPx
-                    textAlign = android.graphics.Paint.Align.CENTER
-                }
+            val edgeTextStyle = remember(themePalette) {
+                TextStyle(
+                    fontSize = 10.sp,
+                    color = themePalette.inkMuted
+                )
             }
-            val badgeNumPaint = remember(badgeTextPx) {
-                android.graphics.Paint().apply {
-                    isAntiAlias = true
-                    textSize = badgeTextPx
-                    color = android.graphics.Color.WHITE
-                    textAlign = android.graphics.Paint.Align.CENTER
-                    typeface = android.graphics.Typeface.DEFAULT_BOLD
-                }
+            val badgeNumStyle = remember {
+                TextStyle(
+                    fontSize = 10.5.sp,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold
+                )
             }
             val loopbackIndexMap = remember(loopbacks) {
                 loopbacks.mapIndexed { index, edge -> edge to index }.toMap()
@@ -824,9 +818,11 @@ internal fun RenderNativeFlowchartCard(
                         val plotRightPx = (leftPadDp + plotWidthDp).toPx()
 
                         fun ellipsizeForWidth(raw: String, maxTextWidth: Float): String {
-                            if (edgeTextPaint.measureText(raw) <= maxTextWidth) return raw
+                            if (textMeasurer.measure(raw, style = edgeTextStyle, maxLines = 1).size.width <= maxTextWidth) {
+                                return raw
+                            }
                             var end = raw.length
-                            while (end > 1 && edgeTextPaint.measureText("${raw.take(end)}…") > maxTextWidth) {
+                            while (end > 1 && textMeasurer.measure("${raw.take(end)}…", style = edgeTextStyle, maxLines = 1).size.width > maxTextWidth) {
                                 end--
                             }
                             return if (end <= 1) raw.take(1) else "${raw.take(end)}…"
@@ -835,10 +831,10 @@ internal fun RenderNativeFlowchartCard(
                         fun drawOverlayPill(label: String, center: Offset, maxPillW: Float) {
                             val padX = 7.dp.toPx()
                             val pillH = 18.dp.toPx()
-                            edgeTextPaint.color = themePalette.inkMuted.toArgb()
                             val allowedW = maxPillW.coerceAtLeast(36.dp.toPx())
                             val clipped = ellipsizeForWidth(label, (allowedW - padX * 2).coerceAtLeast(16.dp.toPx()))
-                            val textW = edgeTextPaint.measureText(clipped)
+                            val textLayout = textMeasurer.measure(clipped, style = edgeTextStyle, maxLines = 1)
+                            val textW = textLayout.size.width.toFloat()
                             val pillW = (textW + padX * 2).coerceAtMost(allowedW)
                             val cx = center.x.coerceIn(pillW / 2 + 2.dp.toPx(), size.width - pillW / 2 - 2.dp.toPx())
                             val cy = center.y.coerceIn(pillH / 2 + 2.dp.toPx(), size.height - pillH / 2 - 2.dp.toPx())
@@ -857,11 +853,12 @@ internal fun RenderNativeFlowchartCard(
                                 cornerRadius = androidx.compose.ui.geometry.CornerRadius(9.dp.toPx(), 9.dp.toPx()),
                                 style = Stroke(width = 0.8.dp.toPx())
                             )
-                            drawContext.canvas.nativeCanvas.drawText(
-                                clipped,
-                                cx,
-                                cy + edgeTextPx * 0.35f,
-                                edgeTextPaint
+                            drawText(
+                                textLayoutResult = textLayout,
+                                topLeft = Offset(
+                                    x = (cx - textLayout.size.width / 2f).coerceIn(0f, (size.width - textLayout.size.width).coerceAtLeast(0f)),
+                                    y = (cy - textLayout.size.height / 2f).coerceIn(0f, (size.height - textLayout.size.height).coerceAtLeast(0f))
+                                )
                             )
                         }
 
@@ -871,12 +868,13 @@ internal fun RenderNativeFlowchartCard(
                             val cy = center.y.coerceIn(r + 2.dp.toPx(), size.height - r - 2.dp.toPx())
                             drawCircle(color = themePalette.sheetWhite, radius = r + 1.5.dp.toPx(), center = Offset(cx, cy))
                             drawCircle(color = bgColor, radius = r, center = Offset(cx, cy))
-                            val textY = cy - (badgeNumPaint.ascent() + badgeNumPaint.descent()) / 2f
-                            drawContext.canvas.nativeCanvas.drawText(
-                                number.toString(),
-                                cx,
-                                textY,
-                                badgeNumPaint
+                            val numLayout = textMeasurer.measure(number.toString(), style = badgeNumStyle, maxLines = 1)
+                            drawText(
+                                textLayoutResult = numLayout,
+                                topLeft = Offset(
+                                    x = (cx - numLayout.size.width / 2f).coerceIn(0f, (size.width - numLayout.size.width).coerceAtLeast(0f)),
+                                    y = (cy - numLayout.size.height / 2f).coerceIn(0f, (size.height - numLayout.size.height).coerceAtLeast(0f))
+                                )
                             )
                         }
 
@@ -960,8 +958,7 @@ internal fun RenderNativeFlowchartCard(
                                         fontSize = 10.sp,
                                         lineHeight = 10.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color.White,
-                                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                        color = Color.White
                                     ),
                                     textAlign = TextAlign.Center
                                 )

@@ -49,20 +49,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -78,6 +78,8 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import site.sangyong.zhixu.core.platform.VisualCardFullscreenDialog
+import site.sangyong.zhixu.core.platform.rememberVisualPngSharer
 import site.sangyong.zhixu.core.theme.LightZhixuPalette
 import site.sangyong.zhixu.core.theme.LocalZhixuColors
 import site.sangyong.zhixu.core.theme.ZhixuColors
@@ -168,13 +170,13 @@ data class ChartScale(
     val zeroRatioFromTop: Float
 )
 
-internal fun containsDisallowedControlChar(text: String): Boolean =
+fun containsDisallowedControlChar(text: String): Boolean =
     containsDisallowedUnicodeControl(text, allowNewline = false)
 
-internal fun unicodeCodePointLength(text: String): Int =
+fun unicodeCodePointLength(text: String): Int =
     kmpUnicodeCodePointLength(text)
 
-internal fun parseSubmittedState(dataModel: JsonObject): A2uiSubmittedState? {
+fun parseSubmittedState(dataModel: JsonObject): A2uiSubmittedState? {
     val sub = dataModel["submitted"] as? JsonObject ?: return null
     val acceptedTaskId = sub["acceptedTaskId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
     val componentId = sub["componentId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
@@ -201,7 +203,7 @@ private fun parseOptions(raw: JsonElement?): List<A2uiOption> {
     }
 }
 
-internal fun parseFormFieldSpec(node: A2uiComponentNode): A2uiFormFieldSpec? {
+fun parseFormFieldSpec(node: A2uiComponentNode): A2uiFormFieldSpec? {
     val props = node.props
     val name = (props["name"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
     val label = (props["label"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotBlank() } ?: return null
@@ -268,7 +270,7 @@ internal fun parseFormFieldSpec(node: A2uiComponentNode): A2uiFormFieldSpec? {
     }
 }
 
-internal fun extractFormFields(components: List<A2uiComponentNode>, depth: Int = 0): List<A2uiFormFieldSpec> {
+fun extractFormFields(components: List<A2uiComponentNode>, depth: Int = 0): List<A2uiFormFieldSpec> {
     if (depth > 4) return emptyList()
     val fields = mutableListOf<A2uiFormFieldSpec>()
     components.forEach { node ->
@@ -290,7 +292,7 @@ internal fun extractFormFields(components: List<A2uiComponentNode>, depth: Int =
     return fields
 }
 
-internal fun initialFormValues(
+fun initialFormValues(
     fields: List<A2uiFormFieldSpec>,
     submitted: A2uiSubmittedState?,
     isInteractive: Boolean
@@ -341,7 +343,7 @@ internal fun initialFormValues(
     }
 }
 
-internal fun validateFormValues(
+fun validateFormValues(
     fields: List<A2uiFormFieldSpec>,
     collectFields: List<String>,
     draftValues: Map<String, Any>
@@ -420,7 +422,7 @@ internal fun validateFormValues(
     )
 }
 
-internal fun parseChartSpec(props: JsonObject): A2uiChartSpec? {
+fun parseChartSpec(props: JsonObject): A2uiChartSpec? {
     val chartType = (props["chartType"] as? JsonPrimitive)?.contentOrNull ?: return null
     if (chartType != "bar" && chartType != "line") return null
     val title = (props["title"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotBlank() } ?: return null
@@ -483,7 +485,7 @@ private fun niceAxisMax(rawMax: Double): Double {
     return niceNorm * mag
 }
 
-internal fun computeChartScale(chartType: String, series: List<A2uiChartSeries>): ChartScale {
+fun computeChartScale(chartType: String, series: List<A2uiChartSeries>): ChartScale {
     val allVals = series.flatMap { it.values }
     val rawMin = allVals.minOrNull() ?: 0.0
     val rawMax = allVals.maxOrNull() ?: 0.0
@@ -518,7 +520,7 @@ internal fun computeChartScale(chartType: String, series: List<A2uiChartSeries>)
     return ChartScale(minVal = minVal, maxVal = maxVal, zeroRatioFromTop = zeroRatio)
 }
 
-internal fun formatChartValue(value: Double, unit: String): String {
+fun formatChartValue(value: Double, unit: String): String {
     val normalized = if (abs(value) < 1e-12) 0.0 else value
     val numStr = when {
         abs(normalized) >= 1e6 -> formatScientific2(normalized)
@@ -528,7 +530,7 @@ internal fun formatChartValue(value: Double, unit: String): String {
     return if (unit.isNotBlank()) "$numStr$unit" else numStr
 }
 
-internal fun buildChartAccessibilitySummary(spec: A2uiChartSpec): String {
+fun buildChartAccessibilitySummary(spec: A2uiChartSpec): String {
     val parts = spec.xLabels.mapIndexed { idx, xLabel ->
         val vals = spec.series.joinToString("，") { s ->
             "${s.name} ${formatChartValue(s.values[idx], spec.unit)}"
@@ -539,7 +541,7 @@ internal fun buildChartAccessibilitySummary(spec: A2uiChartSpec): String {
 }
 
 @Composable
-internal fun RenderCheckboxGroupNode(
+fun RenderCheckboxGroupNode(
     spec: A2uiFormFieldSpec.CheckboxGroup,
     selectedValues: List<String>,
     enabled: Boolean,
@@ -654,7 +656,7 @@ internal fun RenderCheckboxGroupNode(
 }
 
 @Composable
-internal fun RenderRadioGroupNode(
+fun RenderRadioGroupNode(
     spec: A2uiFormFieldSpec.RadioGroup,
     selectedValue: String,
     enabled: Boolean,
@@ -750,7 +752,7 @@ internal fun RenderRadioGroupNode(
 }
 
 @Composable
-internal fun RenderTextInputNode(
+fun RenderTextInputNode(
     spec: A2uiFormFieldSpec.TextInput,
     value: String,
     errorText: String?,
@@ -831,13 +833,13 @@ internal fun RenderTextInputNode(
     }
 }
 
-internal enum class ChartBarTone {
+enum class ChartBarTone {
     STONE,
     ACCENT,
     GREEN
 }
 
-internal fun chartBarToneColor(
+fun chartBarToneColor(
     tone: ChartBarTone,
     palette: ZhixuPalette = LightZhixuPalette
 ): Color = when (tone) {
@@ -846,14 +848,19 @@ internal fun chartBarToneColor(
     ChartBarTone.GREEN -> palette.liveGreen
 }
 
-internal fun chartBarToneLabelArgb(
+fun chartBarToneLabelColor(
     tone: ChartBarTone,
     palette: ZhixuPalette = LightZhixuPalette
-): Int = when (tone) {
-    ChartBarTone.STONE -> palette.inkMuted.toArgb()
-    ChartBarTone.ACCENT -> palette.cinnabarRed.toArgb()
-    ChartBarTone.GREEN -> palette.liveGreen.toArgb()
+): Color = when (tone) {
+    ChartBarTone.STONE -> palette.inkMuted
+    ChartBarTone.ACCENT -> palette.cinnabarRed
+    ChartBarTone.GREEN -> palette.liveGreen
 }
+
+fun chartBarToneLabelArgb(
+    tone: ChartBarTone,
+    palette: ZhixuPalette = LightZhixuPalette
+): Int = chartBarToneLabelColor(tone, palette).toArgb()
 
 private fun parseToneString(tone: String): ChartBarTone = when (tone) {
     "green" -> ChartBarTone.GREEN
@@ -861,7 +868,7 @@ private fun parseToneString(tone: String): ChartBarTone = when (tone) {
     else -> ChartBarTone.ACCENT
 }
 
-internal fun resolveSeriesBaseTone(
+fun resolveSeriesBaseTone(
     spec: A2uiChartSpec,
     seriesIndex: Int,
     chartIndex: Int = 0
@@ -892,7 +899,7 @@ internal fun resolveSeriesBaseTone(
     }
 }
 
-internal fun resolveBarTone(
+fun resolveBarTone(
     spec: A2uiChartSpec,
     seriesIndex: Int,
     categoryIndex: Int,
@@ -926,7 +933,7 @@ internal fun resolveBarTone(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun RenderNativeChartCard(spec: A2uiChartSpec, chartIndex: Int = 0) {
+fun RenderNativeChartCard(spec: A2uiChartSpec, chartIndex: Int = 0) {
     val scale = remember(spec) { computeChartScale(spec.chartType, spec.series) }
     var selectedCategory by remember(spec) {
         mutableStateOf<Int?>(if (spec.xLabels.isNotEmpty()) spec.xLabels.lastIndex else null)
@@ -935,10 +942,11 @@ internal fun RenderNativeChartCard(spec: A2uiChartSpec, chartIndex: Int = 0) {
     var isExporting by remember(spec) { mutableStateOf(false) }
     val summary = remember(spec) { buildChartAccessibilitySummary(spec) }
     val density = LocalDensity.current
-    val context = LocalContext.current
+    val shareVisualPng = rememberVisualPngSharer()
     val palette = LocalZhixuColors.current
     val scope = rememberCoroutineScope()
     val captureLayer = rememberGraphicsLayer()
+    val textMeasurer = rememberTextMeasurer()
 
     val exportSubtitle = remember(spec) {
         spec.series.joinToString(" · ") { s ->
@@ -951,14 +959,13 @@ internal fun RenderNativeChartCard(spec: A2uiChartSpec, chartIndex: Int = 0) {
         isExporting = true
         scope.launch {
             runCatching {
-                val bmp = captureLayer.toImageBitmap().asAndroidBitmap()
-                saveAndShareVisualPng(
-                    context = context,
-                    title = spec.title,
-                    subtitle = exportSubtitle,
-                    rawBitmap = bmp,
-                    density = density.density,
-                    isDark = palette.isDark
+                val img = captureLayer.toImageBitmap()
+                shareVisualPng(
+                    spec.title,
+                    exportSubtitle,
+                    img,
+                    density.density,
+                    palette.isDark
                 )
             }
             isExporting = false
@@ -1022,43 +1029,32 @@ internal fun RenderNativeChartCard(spec: A2uiChartSpec, chartIndex: Int = 0) {
             val minPlotWidthDp = minSlotDp * spec.xLabels.size + leftGutterDp + rightGutterDp
             val chartWidthDp = maxOf(containerWidthDp, minPlotWidthDp)
             val needsScroll = chartWidthDp > containerWidthDp
-            val yAxisTextPx = with(density) { 10.5.sp.toPx() }
-            val valueTextPx = with(density) { 11.sp.toPx() }
-            val labelTextPx = with(density) { 11.5.sp.toPx() }
-            val yAxisPaint = remember(yAxisTextPx, palette) {
-                android.graphics.Paint().apply {
-                    isAntiAlias = true
-                    textSize = yAxisTextPx
-                    color = palette.inkSubtle.toArgb()
-                    textAlign = android.graphics.Paint.Align.RIGHT
-                }
+            val yAxisStyle = remember(palette) {
+                TextStyle(
+                    fontSize = 10.5.sp,
+                    color = palette.inkSubtle
+                )
             }
-            val labelPaint = remember(labelTextPx, palette) {
-                android.graphics.Paint().apply {
-                    isAntiAlias = true
-                    textSize = labelTextPx
-                    color = palette.inkMuted.toArgb()
-                    textAlign = android.graphics.Paint.Align.CENTER
-                    typeface = android.graphics.Typeface.DEFAULT
-                }
+            val labelStyle = remember(palette) {
+                TextStyle(
+                    fontSize = 11.5.sp,
+                    color = palette.inkMuted,
+                    fontWeight = FontWeight.Normal
+                )
             }
-            val activeLabelPaint = remember(labelTextPx, palette) {
-                android.graphics.Paint().apply {
-                    isAntiAlias = true
-                    textSize = labelTextPx
-                    color = palette.inkPrimary.toArgb()
-                    textAlign = android.graphics.Paint.Align.CENTER
-                    typeface = android.graphics.Typeface.DEFAULT_BOLD
-                }
+            val activeLabelStyle = remember(palette) {
+                TextStyle(
+                    fontSize = 11.5.sp,
+                    color = palette.inkPrimary,
+                    fontWeight = FontWeight.Bold
+                )
             }
-            val valuePaint = remember(valueTextPx, palette) {
-                android.graphics.Paint().apply {
-                    isAntiAlias = true
-                    textSize = valueTextPx
-                    color = palette.inkPrimary.toArgb()
-                    textAlign = android.graphics.Paint.Align.CENTER
-                    typeface = android.graphics.Typeface.DEFAULT_BOLD
-                }
+            val baseValueStyle = remember(palette) {
+                TextStyle(
+                    fontSize = 11.sp,
+                    color = palette.inkPrimary,
+                    fontWeight = FontWeight.Bold
+                )
             }
 
             Box(
@@ -1125,11 +1121,17 @@ internal fun RenderNativeChartCard(spec: A2uiChartSpec, chartIndex: Int = 0) {
                                 end = Offset(plotRight, gy),
                                 strokeWidth = 0.8.dp.toPx()
                             )
-                            drawContext.canvas.nativeCanvas.drawText(
-                                formatChartValue(tickVal, tickUnit),
-                                plotLeft - 8.dp.toPx(),
-                                gy + yAxisTextPx * 0.35f,
-                                yAxisPaint
+                            val tickLayout = textMeasurer.measure(
+                                text = formatChartValue(tickVal, tickUnit),
+                                style = yAxisStyle,
+                                maxLines = 1
+                            )
+                            drawText(
+                                textLayoutResult = tickLayout,
+                                topLeft = Offset(
+                                    x = (plotLeft - 8.dp.toPx() - tickLayout.size.width).coerceAtLeast(0f),
+                                    y = (gy - tickLayout.size.height / 2f).coerceIn(0f, (size.height - tickLayout.size.height).coerceAtLeast(0f))
+                                )
                             )
                         }
 
@@ -1187,17 +1189,22 @@ internal fun RenderNativeChartCard(spec: A2uiChartSpec, chartIndex: Int = 0) {
                                     drawPath(path = barPath, color = barColor)
                                     if (spec.showValues && catCount <= 8) {
                                         val txt = formatChartValue(valD, "")
+                                        val valLayout = textMeasurer.measure(
+                                            text = txt,
+                                            style = baseValueStyle.copy(color = chartBarToneLabelColor(barTone, palette)),
+                                            maxLines = 1
+                                        )
                                         val ty = if (valD >= 0.0) {
-                                            (topY - 6.dp.toPx()).coerceAtLeast(12.dp.toPx())
+                                            (topY - valLayout.size.height - 4.dp.toPx()).coerceAtLeast(2.dp.toPx())
                                         } else {
-                                            (topY + barH + 13.dp.toPx()).coerceAtMost(plotBottom + 14.dp.toPx())
+                                            (topY + barH + 3.dp.toPx()).coerceAtMost((plotBottom + 14.dp.toPx() - valLayout.size.height).coerceAtLeast(0f))
                                         }
-                                        valuePaint.color = chartBarToneLabelArgb(barTone, palette)
-                                        drawContext.canvas.nativeCanvas.drawText(
-                                            txt,
-                                            bx + barW / 2f,
-                                            ty,
-                                            valuePaint
+                                        drawText(
+                                            textLayoutResult = valLayout,
+                                            topLeft = Offset(
+                                                x = (bx + barW / 2f - valLayout.size.width / 2f).coerceIn(0f, (size.width - valLayout.size.width).coerceAtLeast(0f)),
+                                                y = ty
+                                            )
                                         )
                                     }
                                 }
@@ -1223,17 +1230,23 @@ internal fun RenderNativeChartCard(spec: A2uiChartSpec, chartIndex: Int = 0) {
                                         style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                                     )
                                 }
-                                valuePaint.color = chartBarToneLabelArgb(tone, palette)
+                                val toneColor = chartBarToneLabelColor(tone, palette)
                                 points.forEachIndexed { c, pt ->
                                     val radius = if (c == activeIdx) 5.dp.toPx() else 3.8.dp.toPx()
                                     drawCircle(color = palette.sheetWhite, radius = radius + 1.5.dp.toPx(), center = pt)
                                     drawCircle(color = color, radius = radius, center = pt)
                                     if (spec.showValues && catCount <= 8) {
-                                        drawContext.canvas.nativeCanvas.drawText(
-                                            formatChartValue(s.values[c], ""),
-                                            pt.x,
-                                            (pt.y - 8.dp.toPx()).coerceAtLeast(12.dp.toPx()),
-                                            valuePaint
+                                        val valLayout = textMeasurer.measure(
+                                            text = formatChartValue(s.values[c], ""),
+                                            style = baseValueStyle.copy(color = toneColor),
+                                            maxLines = 1
+                                        )
+                                        drawText(
+                                            textLayoutResult = valLayout,
+                                            topLeft = Offset(
+                                                x = (pt.x - valLayout.size.width / 2f).coerceIn(0f, (size.width - valLayout.size.width).coerceAtLeast(0f)),
+                                                y = (pt.y - valLayout.size.height - 6.dp.toPx()).coerceAtLeast(2.dp.toPx())
+                                            )
                                         )
                                     }
                                 }
@@ -1254,11 +1267,17 @@ internal fun RenderNativeChartCard(spec: A2uiChartSpec, chartIndex: Int = 0) {
                             val raw = spec.xLabels[c]
                             val display = if (raw.length > maxChars) "${raw.take(maxChars - 1)}…" else raw
                             val cx = plotLeft + c * slotW + slotW / 2f
-                            drawContext.canvas.nativeCanvas.drawText(
-                                display,
-                                cx,
-                                size.height - 6.dp.toPx(),
-                                if (c == activeIdx) activeLabelPaint else labelPaint
+                            val lblLayout = textMeasurer.measure(
+                                text = display,
+                                style = if (c == activeIdx) activeLabelStyle else labelStyle,
+                                maxLines = 1
+                            )
+                            drawText(
+                                textLayoutResult = lblLayout,
+                                topLeft = Offset(
+                                    x = (cx - lblLayout.size.width / 2f).coerceIn(0f, (size.width - lblLayout.size.width).coerceAtLeast(0f)),
+                                    y = (size.height - lblLayout.size.height - 4.dp.toPx()).coerceAtLeast(0f)
+                                )
                             )
                         }
                     }

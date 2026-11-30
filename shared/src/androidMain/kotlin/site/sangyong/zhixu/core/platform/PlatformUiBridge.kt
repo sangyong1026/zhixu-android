@@ -1,4 +1,4 @@
-package site.sangyong.zhixu.ui.agent
+package site.sangyong.zhixu.core.platform
 
 import android.content.Context
 import android.content.Intent
@@ -7,9 +7,9 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
-import androidx.compose.foundation.BorderStroke
+import android.net.Uri
+import android.util.LruCache
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,18 +22,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -42,7 +42,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import com.composables.icons.lucide.Lucide
-import com.composables.icons.lucide.Maximize2
 import com.composables.icons.lucide.Share2
 import com.composables.icons.lucide.X
 import kotlinx.coroutines.Dispatchers
@@ -51,6 +50,7 @@ import me.saket.telephoto.zoomable.DoubleClickToZoomListener
 import me.saket.telephoto.zoomable.ZoomSpec
 import me.saket.telephoto.zoomable.rememberZoomableState
 import me.saket.telephoto.zoomable.zoomable
+import ru.noties.jlatexmath.JLatexMathDrawable
 import site.sangyong.zhixu.core.theme.ZhixuColors
 import site.sangyong.zhixu.core.ui.ZhixuHairline
 import site.sangyong.zhixu.core.ui.ZhixuIconButton
@@ -59,65 +59,75 @@ import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.roundToInt
 
+private object AndroidLatexBitmapCache {
+    private val cache = object : LruCache<String, Bitmap>(96) {}
+
+    fun render(latex: String, textSizePx: Float, colorArgb: Int): Bitmap? {
+        val clean = latex.trim()
+        if (clean.isEmpty()) return null
+        val key = "$clean|${textSizePx.toInt()}|$colorArgb"
+        cache.get(key)?.let { return it }
+        return runCatching {
+            val drawable = JLatexMathDrawable.builder(clean)
+                .textSize(textSizePx)
+                .color(colorArgb)
+                .padding(4)
+                .build()
+            val w = drawable.intrinsicWidth.coerceIn(1, 3600)
+            val h = drawable.intrinsicHeight.coerceIn(1, 1600)
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            drawable.setBounds(0, 0, w, h)
+            drawable.draw(canvas)
+            cache.put(key, bmp)
+            bmp
+        }.getOrNull()
+    }
+}
+
 @Composable
-internal fun VisualCardActionButtons(
-    isExporting: Boolean,
-    onExpand: () -> Unit,
-    onSharePng: () -> Unit
-) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Surface(
-            shape = RoundedCornerShape(8.dp),
-            color = ZhixuColors.PaperBg,
-            border = BorderStroke(0.6.dp, ZhixuColors.Hairline),
-            modifier = Modifier
-                .size(30.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onExpand)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Lucide.Maximize2,
-                    contentDescription = "全屏缩放查看",
-                    tint = ZhixuColors.InkMuted,
-                    modifier = Modifier.size(14.dp)
-                )
-            }
-        }
-        Surface(
-            shape = RoundedCornerShape(8.dp),
-            color = ZhixuColors.PaperBg,
-            border = BorderStroke(0.6.dp, ZhixuColors.Hairline),
-            modifier = Modifier
-                .size(30.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(enabled = !isExporting, onClick = onSharePng)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                if (isExporting) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(13.dp),
-                        strokeWidth = 1.8.dp,
-                        color = ZhixuColors.CinnabarRed
-                    )
-                } else {
-                    Icon(
-                        imageVector = Lucide.Share2,
-                        contentDescription = "导出高清 PNG 分享",
-                        tint = ZhixuColors.InkMuted,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
+actual fun rememberPlatformUrlOpener(): (String) -> Unit {
+    val context = LocalContext.current
+    return remember(context) {
+        { url ->
+            runCatching {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
             }
         }
     }
 }
 
+actual fun renderPlatformLatexImage(
+    latex: String,
+    textSizePx: Float,
+    colorArgb: Int
+): ImageBitmap? = AndroidLatexBitmapCache.render(latex, textSizePx, colorArgb)?.asImageBitmap()
+
 @Composable
-internal fun VisualCardFullscreenDialog(
+actual fun rememberVisualPngSharer(): suspend (
+    title: String,
+    subtitle: String?,
+    image: ImageBitmap,
+    density: Float,
+    isDark: Boolean
+) -> Unit {
+    val context = LocalContext.current
+    return remember(context) {
+        { title, subtitle, image, density, isDark ->
+            saveAndShareVisualPngAndroid(
+                context = context,
+                title = title,
+                subtitle = subtitle,
+                rawBitmap = image.asAndroidBitmap(),
+                density = density,
+                isDark = isDark
+            )
+        }
+    }
+}
+
+@Composable
+actual fun VisualCardFullscreenDialog(
     title: String,
     subtitle: String?,
     isExporting: Boolean,
@@ -200,7 +210,7 @@ internal fun VisualCardFullscreenDialog(
     }
 }
 
-internal fun composeCleanExportBitmap(
+private fun composeCleanExportBitmap(
     rawContentBitmap: Bitmap,
     title: String,
     subtitle: String?,
@@ -283,7 +293,7 @@ internal fun composeCleanExportBitmap(
     return out
 }
 
-internal suspend fun saveAndShareVisualPng(
+private suspend fun saveAndShareVisualPngAndroid(
     context: Context,
     title: String,
     subtitle: String?,
