@@ -8,3 +8,5 @@ actual fun platformCurrentEpochMillis(): Long = System.currentTimeMillis()
 actual fun platformName(): String = "Android"
 
 actual fun createPlatformHttpClientEngine(): HttpClientEngineFactory<*> = OkHttp
+
+actual fun platformRandomUuid(): String = java.util.UUID.randomUUID().toString()

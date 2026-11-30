@@ -1,9 +1,5 @@
 package site.sangyong.zhixu.ui.agent
 
-import android.content.Context
-import android.net.Uri
-import android.provider.OpenableColumns
-import android.webkit.MimeTypeMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -14,13 +10,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
-import okhttp3.sse.EventSource
+import site.sangyong.zhixu.core.platform.platformRandomUuid
 import site.sangyong.zhixu.data.model.AGENT_VISUAL_INTENT_FLOWCHART
 import site.sangyong.zhixu.data.model.AgentAnnotationSelection
 import site.sangyong.zhixu.data.model.AgentContextWindowDto
@@ -37,10 +32,9 @@ import site.sangyong.zhixu.data.model.AgentUiContextPayload
 import site.sangyong.zhixu.data.model.AgentUserActionPayload
 import site.sangyong.zhixu.data.model.AgentWebSourceItem
 import site.sangyong.zhixu.data.model.PaperAnnotationDto
-import site.sangyong.zhixu.data.network.ZhixuNetworkClient
-import site.sangyong.zhixu.data.repository.ZhixuRepository
-import java.io.File
-import java.util.UUID
+import site.sangyong.zhixu.data.repository.CancellableStream
+import site.sangyong.zhixu.data.repository.PreparedUploadFile
+import site.sangyong.zhixu.data.repository.ZhixuGateway
 
 data class SelectedPaperChip(
     val paperId: String,
@@ -111,14 +105,14 @@ data class AgentUiState(
 )
 
 class AgentSessionCoordinator(
-    private val repo: ZhixuRepository,
-    private val onBackgroundTaskFinished: (RunningAgentBanner) -> Unit = {}
+    private val repo: ZhixuGateway,
+    private val onBackgroundTaskFinished: (RunningAgentBanner) -> Unit = {},
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _uiState = MutableStateFlow(AgentUiState())
     val uiState: StateFlow<AgentUiState> = _uiState.asStateFlow()
 
-    private var activeStream: EventSource? = null
+    private var activeStream: CancellableStream? = null
     private var trackingJob: Job? = null
     private var resumeSyncJob: Job? = null
     private var backgroundWatcherJob: Job? = null
@@ -164,7 +158,7 @@ class AgentSessionCoordinator(
                     }
                 }
             }.onFailure { err ->
-                _uiState.value = _uiState.value.copy(errorMessage = repo.network.formatThrowable(err))
+                _uiState.value = _uiState.value.copy(errorMessage = repo.formatError(err))
             }
         }
     }
@@ -435,7 +429,7 @@ class AgentSessionCoordinator(
             }.onFailure { err ->
                 _uiState.value = _uiState.value.copy(
                     isLoadingThread = false,
-                    errorMessage = repo.network.formatThrowable(err)
+                    errorMessage = repo.formatError(err)
                 )
             }
         }
@@ -635,7 +629,7 @@ class AgentSessionCoordinator(
                 .onFailure { err ->
                     _uiState.value = _uiState.value.copy(
                         isLoadingMyFiles = false,
-                        errorMessage = repo.network.formatThrowable(err)
+                        errorMessage = repo.formatError(err)
                     )
                 }
         }
@@ -653,31 +647,40 @@ class AgentSessionCoordinator(
                     loadMyFiles()
                 }
                 .onFailure { err ->
-                    _uiState.value = _uiState.value.copy(errorMessage = repo.network.formatThrowable(err))
+                    _uiState.value = _uiState.value.copy(errorMessage = repo.formatError(err))
                 }
         }
     }
 
-    fun uploadAndAttachUris(context: Context, uris: List<Uri>, startNewIfBusy: Boolean = false) {
-        if (uris.isEmpty()) return
+    fun uploadAndAttachPrepared(
+        itemCount: Int,
+        startNewIfBusy: Boolean = false,
+        prepareAt: suspend (Int) -> PreparedUploadFile,
+        cleanup: (PreparedUploadFile) -> Unit = {}
+    ) {
+        if (itemCount <= 0) return
         scope.launch {
             if (startNewIfBusy && _uiState.value.latestTask?.state == "running") {
                 startNewConversation(keepAttachments = false)
             }
-            if (_uiState.value.attachedFiles.size + uris.size > 8) {
+            if (_uiState.value.attachedFiles.size + itemCount > 8) {
                 _uiState.value = _uiState.value.copy(errorMessage = "一次最多选择 8 个附件。")
                 return@launch
             }
             _uiState.value = _uiState.value.copy(isUploadingFile = true, errorMessage = null)
             val uploaded = mutableListOf<AgentFileDto>()
             try {
-                for (uri in uris) {
-                    val prepared = withContext(Dispatchers.IO) { copyUriToTemp(context, uri) }
+                for (index in 0 until itemCount) {
+                    val prepared = prepareAt(index)
                     try {
-                        val fileDto = repo.uploadAgentFile(prepared.file, prepared.displayName, prepared.mimeType)
+                        val fileDto = repo.uploadAgentFilePath(
+                            localPath = prepared.localPath,
+                            displayFileName = prepared.displayName,
+                            mimeType = prepared.mimeType
+                        )
                         uploaded.add(fileDto)
                     } finally {
-                        prepared.file.delete()
+                        cleanup(prepared)
                     }
                 }
                 pendingOperationId = null
@@ -692,7 +695,7 @@ class AgentSessionCoordinator(
                 uploaded.forEach { runCatching { repo.deleteAgentFile(it.id) } }
                 _uiState.value = _uiState.value.copy(
                     isUploadingFile = false,
-                    errorMessage = repo.network.formatThrowable(t)
+                    errorMessage = repo.formatError(t)
                 )
             }
         }
@@ -719,7 +722,7 @@ class AgentSessionCoordinator(
             return
         }
 
-        val opId = pendingOperationId ?: UUID.randomUUID().toString().also { pendingOperationId = it }
+        val opId = pendingOperationId ?: platformRandomUuid().also { pendingOperationId = it }
         val useWebSearch = current.webSearchAvailable && current.webSearchEnabled
         val convId = current.thread?.conversationId
         val activeUiContext = current.attachedUiContext?.payload?.takeIf {
@@ -778,7 +781,7 @@ class AgentSessionCoordinator(
                 startLiveTracking(thread?.latestTask ?: createdTask)
                 refreshConversations()
             } catch (t: Throwable) {
-                val apiErr = repo.network.parseApiError(t)
+                val apiErr = repo.parseApiError(t)
                 val uiContextCodes = setOf(
                     "invalid_ui_context",
                     "ui_context_source_not_found",
@@ -837,7 +840,7 @@ class AgentSessionCoordinator(
             }.onFailure { err ->
                 _uiState.value = _uiState.value.copy(
                     isCancelling = false,
-                    errorMessage = repo.network.formatThrowable(err)
+                    errorMessage = repo.formatError(err)
                 )
             }
         }
@@ -849,7 +852,7 @@ class AgentSessionCoordinator(
         val opId = if (pendingRetryTaskId == task.id && pendingRetryOperationId != null) {
             pendingRetryOperationId!!
         } else {
-            UUID.randomUUID().toString().also {
+            platformRandomUuid().also {
                 pendingRetryTaskId = task.id
                 pendingRetryOperationId = it
             }
@@ -880,7 +883,7 @@ class AgentSessionCoordinator(
             }.onFailure { err ->
                 _uiState.value = _uiState.value.copy(
                     isRetrying = false,
-                    errorMessage = repo.network.formatThrowable(err)
+                    errorMessage = repo.formatError(err)
                 )
             }
         }
@@ -898,7 +901,7 @@ class AgentSessionCoordinator(
                     draftId = draft.draftId,
                     direction = direction,
                     revision = draft.revision,
-                    operationId = UUID.randomUUID().toString()
+                    operationId = platformRandomUuid()
                 )
                 repo.getAgentConversation(tid)
             }.onSuccess { updatedThread ->
@@ -910,7 +913,7 @@ class AgentSessionCoordinator(
             }.onFailure { err ->
                 _uiState.value = _uiState.value.copy(
                     isApplyingHistory = false,
-                    errorMessage = repo.network.formatThrowable(err)
+                    errorMessage = repo.formatError(err)
                 )
             }
         }
@@ -938,7 +941,7 @@ class AgentSessionCoordinator(
                 .onFailure { err ->
                     _uiState.value = _uiState.value.copy(
                         deletingConversationId = null,
-                        errorMessage = repo.network.formatThrowable(err)
+                        errorMessage = repo.formatError(err)
                     )
                 }
         }
@@ -987,35 +990,35 @@ class AgentSessionCoordinator(
         } catch (t: Throwable) {
             _uiState.value = _uiState.value.copy(
                 isPreparingPreview = false,
-                errorMessage = repo.network.formatThrowable(t)
+                errorMessage = repo.formatError(t)
             )
             throw t
         }
     }
 
-    suspend fun requestPdfDraftPreview(draftId: String): Pair<String, File> {
+    suspend fun requestPdfDraftPreviewPath(draftId: String): Pair<String, String> {
         _uiState.value = _uiState.value.copy(isPreparingPreview = true, errorMessage = null)
         return try {
-            val file = repo.exportDeckToPdf(isDraft = true, targetId = draftId)
+            val path = repo.exportDeckToPdfPath(isDraft = true, targetId = draftId)
             val title = _uiState.value.thread?.title?.takeIf { it.isNotBlank() } ?: "演示 PDF"
             _uiState.value = _uiState.value.copy(isPreparingPreview = false)
-            title to file
+            title to path
         } catch (t: Throwable) {
             _uiState.value = _uiState.value.copy(
                 isPreparingPreview = false,
-                errorMessage = repo.network.formatThrowable(t)
+                errorMessage = repo.formatError(t)
             )
             throw t
         }
     }
 
-    suspend fun downloadArtifactToCache(file: AgentFileDto, keyHint: String = ""): File {
+    suspend fun downloadArtifactToCachePath(file: AgentFileDto, keyHint: String = ""): String {
         val url = if (file.url.isNotBlank()) file.url else "/api/agent/files/${file.id}"
-        return repo.downloadAgentArtifact(url, file.name, keyHint.ifBlank { file.id })
+        return repo.downloadAgentArtifactPath(url, file.name, keyHint.ifBlank { file.id })
     }
 
-    suspend fun downloadCsvMeanResult(taskId: String): File {
-        return repo.downloadAgentArtifact("/api/agent/tasks/$taskId/mean.csv", "mean-result.csv", taskId)
+    suspend fun downloadCsvMeanResultPath(taskId: String): String {
+        return repo.downloadAgentArtifactPath("/api/agent/tasks/$taskId/mean.csv", "mean-result.csv", taskId)
     }
 
     fun handleSurfaceAction(action: AgentSurfaceAction) {
@@ -1060,7 +1063,7 @@ class AgentSessionCoordinator(
         val opId = if (pendingActionKey == actionKey && pendingActionOperationId != null) {
             pendingActionOperationId!!
         } else {
-            UUID.randomUUID().toString().also {
+            platformRandomUuid().also {
                 pendingActionKey = actionKey
                 pendingActionOperationId = it
             }
@@ -1109,7 +1112,7 @@ class AgentSessionCoordinator(
                 startLiveTracking(thread?.latestTask ?: createdTask)
                 refreshConversations()
             } catch (t: Throwable) {
-                val apiErr = repo.network.parseApiError(t)
+                val apiErr = repo.parseApiError(t)
                 val shouldClearActionOp = apiErr.httpStatus == 404 ||
                     apiErr.httpStatus == 409 ||
                     apiErr.httpStatus == 422 ||
@@ -1259,7 +1262,7 @@ class AgentSessionCoordinator(
         if (effectiveAfter > 0) {
             lastEventIdByTask[taskId] = effectiveAfter
         }
-        activeStream = repo.openAgentStream(
+        activeStream = repo.openAgentEventStream(
             taskId = taskId,
             after = effectiveAfter,
             onEvent = { ev ->
@@ -1566,46 +1569,4 @@ class AgentSessionCoordinator(
 
     private fun buildBanner(task: AgentTaskDto): RunningAgentBanner? =
         AgentBannerReducer.buildBanner(task, previous = _uiState.value.runningTaskSummary)
-
-    private data class CopiedUriFile(val file: File, val displayName: String, val mimeType: String?)
-
-    private fun copyUriToTemp(context: Context, uri: Uri): CopiedUriFile {
-        val cr = context.contentResolver
-        val mime = cr.getType(uri)
-        var name = ""
-        cr.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (idx >= 0) name = cursor.getString(idx).orEmpty()
-            }
-        }
-        if (name.isBlank()) {
-            val extFromMime = mime?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
-            name = if (!extFromMime.isNullOrBlank()) "shared_${System.currentTimeMillis()}.$extFromMime"
-            else "file_${System.currentTimeMillis()}"
-        } else if (!name.contains('.') && !mime.isNullOrBlank()) {
-            val extFromMime = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
-            if (!extFromMime.isNullOrBlank()) name = "$name.$extFromMime"
-        }
-
-        val dir = File(context.cacheDir, "agent_uploads").apply { mkdirs() }
-        val out = File(dir, "upload_${System.currentTimeMillis()}_${name.replace("/", "_")}")
-        var total = 0L
-        cr.openInputStream(uri)?.use { input ->
-            out.outputStream().use { output ->
-                val buf = ByteArray(16 * 1024)
-                while (true) {
-                    val read = input.read(buf)
-                    if (read <= 0) break
-                    total += read
-                    if (total > ZhixuNetworkClient.AGENT_MAX_FILE_BYTES) {
-                        out.delete()
-                        throw IllegalArgumentException("单个附件大小不能超过 10 MB。")
-                    }
-                    output.write(buf, 0, read)
-                }
-            }
-        } ?: throw IllegalStateException("无法读取所选文件。")
-        return CopiedUriFile(out, name, mime)
-    }
 }

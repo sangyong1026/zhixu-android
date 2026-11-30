@@ -8,21 +8,24 @@
 
 | 分支 / 标签 | 定位 | 规则 |
 |---|---|---|
-| `main` (`v1.5.5` / `3f64a58`) | 生产稳定线 | 架构迁移期间**不直接改动 `main`**，保证随时可基于 `v1.5.5` 出紧急 Android OTA 热修。 |
-| `feat/kmp-architecture` | KMP 演进主干 | 所有架构改造在此分支按阶段提交，每个阶段通过编译与全量单测后打 annotated 里程碑标签。 |
+| `main` (`273d1b5`) | 生产稳定线 | 已合入真机验收通过的 Phase 0–2 架构（原始纯原生回退点保留在 `v1.5.5` / `3f64a58`）。 |
+| `feat/kmp-architecture` | Phase 0–2 演进分支 | 已合入 `main`。 |
+| `feat/kmp-phase2.5-domain` | Phase 2.5A 领域共享分支 | 抽离 `ZhixuGateway` 跨平台接口，将 `AgentSessionCoordinator` 与核心业务 Controller 迁入 `:shared`，等待真机回归后合入 `main`。 |
 | `kmp-phase0-decouple` (`b59c274`) | Phase 0 标签 | 清理核心逻辑内 JVM / Android 强耦合（`BigDecimal`、`URI`、`Character`、`String.format`、`System.currentTimeMillis`）。 |
 | `kmp-phase1-shared-core` (`398acb6`) | Phase 1 标签 | 引入 `gradle/libs.versions.toml` 与 `:shared` KMP 模块（Android / Desktop JVM / iOS Arm64 & Simulator），迁移全部模型、状态机、解析器、SSE 与 Ktor 3 客户端。 |
-| `kmp-phase2-compose-ui` | Phase 2 标签 | 在 `:shared` 启用 Compose Multiplatform `1.7.3`，迁移主题、公共组件、Markdown 渲染与 A2UI v1–v4 全部原生卡片（图表/流程图改为跨平台 `TextMeasurer` 绘制），`:app` 保持薄壳且 Release APK 零回归。 |
+| `kmp-phase2-compose-ui` (`65ff976`) | Phase 2 标签 | 在 `:shared` 启用 Compose Multiplatform `1.7.3`，迁移主题、公共组件、Markdown 渲染与 A2UI v1–v4 全部原生卡片（图表/流程图改为跨平台 `TextMeasurer` 绘制），真机实测零回归。 |
+| `kmp-phase2.5-domain` | Phase 2.5A 标签 | 建立 `ZhixuGateway` 跨平台领域契约，迁移 `AgentSessionCoordinator`（1,570+ 行流式/SSE/A2UI/后台恢复）及 Login / Account / Home / Library / Speaker 五大核心 Controller 至 `shared/src/commonMain`。 |
 
 ### 一键回退命令
 ```bash
-# 回到当前生产稳定线（v1.5.5）
+# 回到纯原生生产基线（v1.5.5）
 git checkout v1.5.5
 
 # 回到任意 KMP 阶段检查点
 git checkout kmp-phase0-decouple
 git checkout kmp-phase1-shared-core
 git checkout kmp-phase2-compose-ui
+git checkout kmp-phase2.5-domain
 ```
 
 ---
@@ -76,8 +79,9 @@ zhixu_android/
 
 - [x] **Phase 0 (`kmp-phase0-decouple`)**：纯 Kotlin 工具解耦，`:app:testDebugUnitTest` 绿灯（76 passed, 0 failed, 1 skipped）。
 - [x] **Phase 1 (`kmp-phase1-shared-core`)**：`:shared` KMP 模块建立 + `libs.versions.toml` + Ktor 3 + SSE 共享，`:shared:desktopTest`（3/3）+ `:app:testDebugUnitTest`（76 passed, 0 failed, 1 skipped）全绿；`.gitignore` 排除 `shared/build/`。
-- [x] **Phase 2 (`kmp-phase2-compose-ui`)**：`:shared` 启用 Compose Multiplatform `1.7.3`，迁移 `ZhixuTheme` / `ZhixuComponents` / `AgentMarkdown` / `AgentSurfaceCatalog` / `AgentSurfaceV2` / `AgentSurfaceV3` / `AgentSurfaceV4`，图表与流程图 Canvas 文本全部改用 `TextMeasurer` 摆脱 `nativeCanvas`；验证通过：
-  - `:shared:desktopTest`：4 passed, 0 failed, 0 skipped
+- [x] **Phase 2 (`kmp-phase2-compose-ui`)**：已通过真机实测并合入 `main`（`273d1b5`）。
+- [x] **Phase 2.5A (`kmp-phase2.5-domain`)**：抽出 `ZhixuGateway` 跨平台接口与 `CancellableStream` / `platformRandomUuid()`，将 `AgentSessionCoordinator` 与 Login / Account / Home / Library / Speaker 五大核心 Controller 全部迁入 `shared/src/commonMain`（Android `ViewModel` 退化为 10–25 行薄壳）；验证通过：
+  - `:shared:desktopTest`：6 passed, 0 failed, 0 skipped（含 `AgentSessionCoordinator` 实时 SSE `delta` 去重 + `surface_status` + `createSurface` 替换测试、`LoginController`、`LibraryController`）
   - `:app:testDebugUnitTest`：76 passed, 0 failed, 1 skipped (`LiveBackendContractTest`)
   - `:app:assembleRelease`（含 `checkReleaseDuplicateClasses` 与 `lintVitalRelease`）：成功生成签名 Release APK（23 MB）
 - [ ] **Phase 3 (`iosApp`)**：本机安装完整 Xcode 后验证 `:shared:linkDebugFrameworkIosSimulatorArm64`，创建 `iosApp` SwiftUI 宿主工程并接入 `PDFKit`、`WKWebView`、`SwiftMath`、APNs 与 TestFlight。
