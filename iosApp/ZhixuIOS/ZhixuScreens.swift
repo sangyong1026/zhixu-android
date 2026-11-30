@@ -2351,6 +2351,56 @@ struct ZhixuActivityShareSheet: UIViewControllerRepresentable {
 
 // MARK: - Native Apple PDFKit Reader (with Live Programmatic Sync Jump Support)
 
+final class ZhixuSyncPDFView: PDFView {
+    var onReadyForInitialJump: (() -> Void)?
+    private var didLayoutWithNonZeroBounds = false
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if !didLayoutWithNonZeroBounds && bounds.width > 1 && bounds.height > 1 {
+            didLayoutWithNonZeroBounds = true
+            DispatchQueue.main.async { [weak self] in
+                self?.onReadyForInitialJump?()
+            }
+        }
+    }
+
+    func resetInitialLayoutFlag() {
+        didLayoutWithNonZeroBounds = bounds.width > 1 && bounds.height > 1
+    }
+
+    var innerScrollView: UIScrollView? {
+        func search(_ view: UIView) -> UIScrollView? {
+            if let sv = view as? UIScrollView { return sv }
+            for sub in view.subviews {
+                if let found = search(sub) { return found }
+            }
+            return nil
+        }
+        return search(self)
+    }
+
+    var isUserScrolling: Bool {
+        guard let sv = innerScrollView else { return false }
+        return sv.isTracking || sv.isDragging || sv.isDecelerating
+    }
+
+    func jumpToTopOfPage(_ page1Based: Int) {
+        guard let doc = document, doc.pageCount > 0 else { return }
+        let clamped = max(1, min(page1Based, doc.pageCount))
+        guard let target = doc.page(at: clamped - 1) else { return }
+        if let sv = innerScrollView {
+            sv.setContentOffset(sv.contentOffset, animated: false)
+        }
+        let crop = target.bounds(for: .cropBox)
+        let dest = PDFDestination(page: target, at: CGPoint(x: 0, y: crop.maxY))
+        go(to: dest)
+        if currentPage != target {
+            go(to: target)
+        }
+    }
+}
+
 struct PDFKitRepresentable: UIViewRepresentable {
     let filePath: String
     @Binding var currentPage: Int
@@ -2363,12 +2413,17 @@ struct PDFKitRepresentable: UIViewRepresentable {
         Coordinator(self)
     }
 
-    func makeUIView(context: Context) -> PDFView {
-        let view = PDFView()
+    func makeUIView(context: Context) -> ZhixuSyncPDFView {
+        let view = ZhixuSyncPDFView()
         view.autoScales = true
         view.displayMode = .singlePageContinuous
         view.displayDirection = .vertical
         view.backgroundColor = UIColor.systemBackground
+        context.coordinator.pdfView = view
+        view.onReadyForInitialJump = { [weak coordinator = context.coordinator, weak view] in
+            guard let coordinator, let view else { return }
+            coordinator.performPendingInitialJump(in: view)
+        }
         context.coordinator.loadDocumentIfNeeded(in: view, filePath: filePath, initialPage: targetPage)
         context.coordinator.lastJumpNonce = jumpNonce
         NotificationCenter.default.addObserver(
@@ -2380,77 +2435,107 @@ struct PDFKitRepresentable: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ uiView: PDFView, context: Context) {
+    func updateUIView(_ uiView: ZhixuSyncPDFView, context: Context) {
         context.coordinator.parent = self
+        context.coordinator.pdfView = uiView
         let reloaded = context.coordinator.loadDocumentIfNeeded(in: uiView, filePath: filePath, initialPage: targetPage)
-        if !reloaded && (context.coordinator.lastJumpNonce != jumpNonce || context.coordinator.lastSyncedTargetPage != targetPage) {
-            context.coordinator.lastJumpNonce = jumpNonce
-            context.coordinator.jumpToPage(in: uiView, page1Based: targetPage)
+        if !reloaded {
+            let nonceChanged = context.coordinator.lastJumpNonce != jumpNonce
+            let targetChanged = context.coordinator.lastSyncedTargetPage != targetPage
+            if nonceChanged || targetChanged {
+                context.coordinator.lastJumpNonce = jumpNonce
+                context.coordinator.jumpToPage(in: uiView, page1Based: targetPage, forceScroll: nonceChanged)
+            }
         }
     }
 
     final class Coordinator: NSObject {
         var parent: PDFKitRepresentable
+        weak var pdfView: ZhixuSyncPDFView?
         var loadedPath: String = ""
         var lastJumpNonce: Int = -1
         var lastSyncedTargetPage: Int = -1
-        var isProgrammaticJump: Bool = false
+        var pendingInitialPage: Int? = nil
+        var programmaticSuppressUntil: TimeInterval = 0
 
         init(_ parent: PDFKitRepresentable) {
             self.parent = parent
         }
 
+        private var isProgrammaticJumpActive: Bool {
+            CFAbsoluteTimeGetCurrent() < programmaticSuppressUntil
+        }
+
+        private func suppressProgrammatic(for seconds: TimeInterval = 0.45) {
+            programmaticSuppressUntil = max(programmaticSuppressUntil, CFAbsoluteTimeGetCurrent() + seconds)
+        }
+
         @discardableResult
-        func loadDocumentIfNeeded(in pdfView: PDFView, filePath: String, initialPage: Int) -> Bool {
+        func loadDocumentIfNeeded(in pdfView: ZhixuSyncPDFView, filePath: String, initialPage: Int) -> Bool {
             guard loadedPath != filePath || pdfView.document == nil else { return false }
             loadedPath = filePath
             guard let doc = PDFDocument(url: URL(fileURLWithPath: filePath)) else { return false }
-            isProgrammaticJump = true
+            suppressProgrammatic(for: 0.6)
             pdfView.document = doc
             let clamped = max(1, min(initialPage, max(doc.pageCount, 1)))
             lastSyncedTargetPage = clamped
-            if let page = doc.page(at: clamped - 1) {
-                pdfView.go(to: page)
-            }
+            pendingInitialPage = clamped
             DispatchQueue.main.async {
                 self.parent.pageCount = doc.pageCount
                 self.parent.currentPage = clamped
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                self.isProgrammaticJump = false
+            if pdfView.bounds.width > 1 && pdfView.bounds.height > 1 {
+                DispatchQueue.main.async { [weak self, weak pdfView] in
+                    guard let self, let pdfView else { return }
+                    self.performPendingInitialJump(in: pdfView)
+                }
             }
             return true
         }
 
-        func jumpToPage(in pdfView: PDFView, page1Based: Int) {
+        func performPendingInitialJump(in pdfView: ZhixuSyncPDFView) {
+            guard let page = pendingInitialPage else { return }
+            pendingInitialPage = nil
+            suppressProgrammatic(for: 0.5)
+            pdfView.scaleFactor = pdfView.scaleFactorForSizeToFit
+            pdfView.jumpToTopOfPage(page)
+            // Second pass after PDFKit finishes laying out continuous scroll content
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self, weak pdfView] in
+                guard let self, let pdfView else { return }
+                self.suppressProgrammatic(for: 0.35)
+                pdfView.jumpToTopOfPage(page)
+            }
+        }
+
+        func jumpToPage(in pdfView: ZhixuSyncPDFView, page1Based: Int, forceScroll: Bool) {
             guard let doc = pdfView.document, doc.pageCount > 0 else { return }
             let clamped = max(1, min(page1Based, doc.pageCount))
             lastSyncedTargetPage = clamped
-            guard let target = doc.page(at: clamped - 1) else { return }
-            if let cur = pdfView.currentPage, doc.index(for: cur) + 1 == clamped {
+            if pdfView.bounds.width <= 1 || pdfView.bounds.height <= 1 {
+                pendingInitialPage = clamped
                 return
             }
-            isProgrammaticJump = true
-            pdfView.go(to: target)
+            if !forceScroll, let cur = pdfView.currentPage, doc.index(for: cur) + 1 == clamped {
+                return
+            }
+            suppressProgrammatic(for: 0.45)
+            pdfView.jumpToTopOfPage(clamped)
             DispatchQueue.main.async {
                 self.parent.currentPage = clamped
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                self.isProgrammaticJump = false
             }
         }
 
         @objc func pageChanged(_ notification: Notification) {
-            guard let pdfView = notification.object as? PDFView,
+            guard let pdfView = notification.object as? ZhixuSyncPDFView,
                   let page = pdfView.currentPage,
                   let doc = pdfView.document else { return }
             let idx = doc.index(for: page) + 1
             let total = doc.pageCount
-            let wasProgrammatic = isProgrammaticJump
+            let isUserDriven = !isProgrammaticJumpActive && pdfView.isUserScrolling
             DispatchQueue.main.async {
                 self.parent.currentPage = idx
                 self.parent.pageCount = total
-                if !wasProgrammatic {
+                if isUserDriven {
                     self.lastSyncedTargetPage = idx
                     self.parent.onUserPageChanged?(idx, total)
                 }
