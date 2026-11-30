@@ -264,22 +264,23 @@ struct ZhixuAuthImage<Placeholder: View>: View {
     @State private var loadedKey: String = ""
 
     var body: some View {
-        ZStack {
-            if let img = loadedImage ?? ZhixuMemoryImageCache.shared.image(for: url) {
-                Image(uiImage: img)
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                placeholder()
+        Color.clear
+            .overlay {
+                if let img = loadedImage ?? ZhixuMemoryImageCache.shared.image(for: url) {
+                    Image(uiImage: img)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    placeholder()
+                }
             }
-        }
-        .clipped()
-        .onAppear { loadIfNeeded() }
-        .onChange(of: url) { _, _ in
-            loadedImage = nil
-            loadedKey = ""
-            loadIfNeeded()
-        }
+            .clipped()
+            .onAppear { loadIfNeeded() }
+            .onChange(of: url) { _, _ in
+                loadedImage = nil
+                loadedKey = ""
+                loadIfNeeded()
+            }
     }
 
     private func loadIfNeeded() {

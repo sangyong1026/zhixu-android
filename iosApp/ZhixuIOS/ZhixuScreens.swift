@@ -849,12 +849,26 @@ struct ZhixuPresentationsView: View {
         let isBusy = busyItemId == item.id
         return ZhixuEditorialCard(highlightBorder: item.liveSession != nil) {
             VStack(alignment: .leading, spacing: 10) {
-                // 16:9 Slide Cover Preview (authenticated via Ktor)
-                ZStack(alignment: .top) {
-                    Color.zhixuPanelBg
-
-                    if !item.coverUrl.isEmpty {
-                        ZhixuAuthImage(bridge: store.bridge, url: item.coverUrl) {
+                // 16:9 Slide Cover Preview (authenticated via Ktor, strictly clipped)
+                Color.zhixuPanelBg
+                    .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                    .frame(maxWidth: .infinity)
+                    .overlay {
+                        if !item.coverUrl.isEmpty {
+                            ZhixuAuthImage(bridge: store.bridge, url: item.coverUrl) {
+                                VStack(spacing: 6) {
+                                    Image(systemName: "play.rectangle.on.rectangle")
+                                        .font(.system(size: 26))
+                                        .foregroundStyle(Color.zhixuInkSubtle.opacity(0.65))
+                                    Text(item.title)
+                                        .font(.zhixuSerif(13, weight: .bold))
+                                        .foregroundStyle(Color.zhixuInkMuted)
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 16)
+                                }
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            }
+                        } else {
                             VStack(spacing: 6) {
                                 Image(systemName: "play.rectangle.on.rectangle")
                                     .font(.system(size: 26))
@@ -867,49 +881,34 @@ struct ZhixuPresentationsView: View {
                             }
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
-                    } else {
-                        VStack(spacing: 6) {
-                            Image(systemName: "play.rectangle.on.rectangle")
-                                .font(.system(size: 26))
-                                .foregroundStyle(Color.zhixuInkSubtle.opacity(0.65))
-                            Text(item.title)
-                                .font(.zhixuSerif(13, weight: .bold))
-                                .foregroundStyle(Color.zhixuInkMuted)
-                                .lineLimit(1)
-                                .padding(.horizontal, 16)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-
-                    // Top overlay pills: live badge left, topic tag right
-                    HStack(spacing: 8) {
-                        if let live = item.liveSession {
-                            ZhixuPillBadge(
-                                label: "电脑播放中 · 第 \(live.page + 1)/\(max(live.total, 1)) 页",
-                                background: .zhixuLiveGreenWash,
-                                foreground: .zhixuLiveGreen,
-                                dotColor: .zhixuLiveGreen
-                            )
+                    .overlay(alignment: .top) {
+                        HStack(spacing: 8) {
+                            if let live = item.liveSession {
+                                ZhixuPillBadge(
+                                    label: "电脑播放中 · 第 \(live.page + 1)/\(max(live.total, 1)) 页",
+                                    background: .zhixuLiveGreenWash,
+                                    foreground: .zhixuLiveGreen,
+                                    dotColor: .zhixuLiveGreen
+                                )
+                            }
+                            Spacer()
+                            if !item.topic.isEmpty {
+                                Text(item.topic)
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(Color.zhixuInkPrimary)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 4)
+                                    .background(Color.zhixuPaperBg.opacity(0.92), in: Capsule())
+                            }
                         }
-                        Spacer()
-                        if !item.topic.isEmpty {
-                            Text(item.topic)
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(Color.zhixuInkPrimary)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
-                                .background(Color.zhixuPaperBg.opacity(0.92), in: Capsule())
-                        }
+                        .padding(8)
                     }
-                    .padding(8)
-                }
-                .aspectRatio(16.0 / 9.0, contentMode: .fit)
-                .frame(maxWidth: .infinity)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(Color.zhixuHairline, lineWidth: 0.7)
-                )
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(Color.zhixuHairline, lineWidth: 0.7)
+                    )
 
                 // Title + Metadata Row + Native More Menu
                 HStack(spacing: 8) {
@@ -2915,6 +2914,7 @@ struct ZhixuAccountSheetView: View {
                 Button("取消", role: .cancel) {}
             }
         }
+        .preferredColorScheme(store.resolvedColorScheme)
     }
 }
 
@@ -2933,6 +2933,7 @@ struct ZhixuSettingsSheetView: View {
                     }
                 }
         }
+        .preferredColorScheme(store.resolvedColorScheme)
     }
 }
 

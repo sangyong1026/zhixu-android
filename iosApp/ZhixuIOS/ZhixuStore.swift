@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UIKit
 import ZhixuShared
 
 @MainActor
@@ -101,8 +102,12 @@ final class ZhixuStore: ObservableObject {
             Task { @MainActor in self?.darkTheme = value.boolValue }
         })
         streams.append(b.observeAppSettings { [weak self] value in
-            Task { @MainActor in self?.appSettings = value }
+            Task { @MainActor in
+                self?.appSettings = value
+                self?.applyWindowInterfaceStyle()
+            }
         })
+        applyWindowInterfaceStyle()
         streams.append(b.observeLoginState { [weak self] value in
             Task { @MainActor in self?.loginState = value }
         })
@@ -142,6 +147,29 @@ final class ZhixuStore: ObservableObject {
         bridge.accountController.logout { [weak self] in
             Task { @MainActor in
                 self?.authState = false
+            }
+        }
+    }
+
+    var resolvedColorScheme: ColorScheme? {
+        switch appSettings.themeMode {
+        case .light: return .light
+        case .dark: return .dark
+        default: return nil
+        }
+    }
+
+    func applyWindowInterfaceStyle() {
+        let style: UIUserInterfaceStyle
+        switch appSettings.themeMode {
+        case .light: style = .light
+        case .dark: style = .dark
+        default: style = .unspecified
+        }
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            for window in windowScene.windows {
+                window.overrideUserInterfaceStyle = style
             }
         }
     }
