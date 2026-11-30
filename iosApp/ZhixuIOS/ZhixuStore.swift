@@ -1,0 +1,138 @@
+import Foundation
+import SwiftUI
+import ZhixuShared
+
+@MainActor
+final class ZhixuStore: ObservableObject {
+    let bridge: ZhixuIosBridge
+
+    @Published var authState: Bool? = nil
+    @Published var darkTheme: Bool = false
+    @Published var loginState: LoginUiState = LoginUiState(
+        serverUrl: "https://zhixu.sangyong.site",
+        username: "",
+        password: "",
+        isLoading: false,
+        error: nil
+    )
+    @Published var homeState: HomeUiState = HomeUiState(
+        isLoading: true,
+        isRefreshing: false,
+        activeSessions: [],
+        continueReadingPaper: nil,
+        recentPapers: [],
+        username: "",
+        baseUrl: "",
+        error: nil
+    )
+    @Published var libraryState: LibraryUiState = LibraryUiState(
+        isLoading: true,
+        isRefreshing: false,
+        isMutating: false,
+        categories: [],
+        allPapers: [],
+        selectedCategoryId: nil,
+        searchQuery: "",
+        downloadingPaperIds: [],
+        notice: nil,
+        error: nil
+    )
+    @Published var accountState: AccountUiState = AccountUiState(
+        username: "",
+        role: "",
+        serverOrigin: ""
+    )
+    @Published var agentState: AgentUiState = AgentUiState(
+        aiEnabled: true,
+        conversations: [],
+        isLoadingConversations: false,
+        historySearchQuery: "",
+        activeConversationId: nil,
+        isLoadingThread: false,
+        thread: nil,
+        latestTask: nil,
+        streamingReply: "",
+        liveContextWindow: nil,
+        liveAuxContextWindow: nil,
+        composerText: "",
+        attachedPapers: [],
+        attachedAnnotations: [],
+        attachedFiles: [],
+        visualIntent: nil,
+        availableResearchLayouts: [],
+        researchLayout: nil,
+        webSearchAvailable: false,
+        webSearchEnabled: false,
+        uiContextAvailable: false,
+        attachedUiContext: nil,
+        myFiles: [],
+        myFilesTotalBytes: 0,
+        isLoadingMyFiles: false,
+        isUploadingFile: false,
+        isSending: false,
+        isCancelling: false,
+        isRetrying: false,
+        isApplyingHistory: false,
+        isPreparingPreview: false,
+        deletingConversationId: nil,
+        runningTaskSummary: nil,
+        liveSurfaces: [:],
+        liveSurfaceStatuses: [:],
+        turnWebSourcesCache: [:],
+        errorMessage: nil,
+        noticeMessage: nil
+    )
+
+    private var streams: [CancellableStream] = []
+
+    init() {
+        let b = ZhixuIosBridge()
+        self.bridge = b
+
+        streams.append(b.observeDarkTheme { [weak self] value in
+            Task { @MainActor in self?.darkTheme = value.boolValue }
+        })
+        streams.append(b.observeLoginState { [weak self] value in
+            Task { @MainActor in self?.loginState = value }
+        })
+        streams.append(b.observeHomeState { [weak self] value in
+            Task { @MainActor in self?.homeState = value }
+        })
+        streams.append(b.observeLibraryState { [weak self] value in
+            Task { @MainActor in self?.libraryState = value }
+        })
+        streams.append(b.observeAccountState { [weak self] value in
+            Task { @MainActor in self?.accountState = value }
+        })
+        streams.append(b.observeAgentState { [weak self] value in
+            Task { @MainActor in self?.agentState = value }
+        })
+
+        b.checkSessionAsync { [weak self] authenticated in
+            Task { @MainActor in
+                self?.authState = authenticated.boolValue
+            }
+        }
+    }
+
+    deinit {
+        streams.forEach { $0.cancel() }
+    }
+
+    func onLoginSucceeded() {
+        authState = true
+        bridge.onLoggedInRefreshAll()
+    }
+
+    func logout() {
+        bridge.accountController.logout { [weak self] in
+            Task { @MainActor in
+                self?.authState = false
+            }
+        }
+    }
+
+    func setDarkTheme(_ enabled: Bool) {
+        bridge.setDarkTheme(enabled: enabled)
+    }
+}

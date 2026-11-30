@@ -10,6 +10,10 @@
 		AA0000010000000000000001 /* ZhixuIOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000001 /* ZhixuIOSApp.swift */; };
 		AA0000020000000000000001 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000020000000000000001 /* ContentView.swift */; };
 		AA0000030000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB0000030000000000000001 /* Assets.xcassets */; };
+		AA0000040000000000000001 /* ZhixuDesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000060000000000000001 /* ZhixuDesign.swift */; };
+		AA0000050000000000000001 /* ZhixuStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000070000000000000001 /* ZhixuStore.swift */; };
+		AA0000060000000000000001 /* ZhixuScreens.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000080000000000000001 /* ZhixuScreens.swift */; };
+		AA0000070000000000000001 /* zhixu_serif_bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = BB0000090000000000000001 /* zhixu_serif_bold.ttf */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -18,6 +22,10 @@
 		BB0000030000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		BB0000040000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		BB0000050000000000000001 /* ZhixuIOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ZhixuIOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		BB0000060000000000000001 /* ZhixuDesign.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZhixuDesign.swift; sourceTree = "<group>"; };
+		BB0000070000000000000001 /* ZhixuStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZhixuStore.swift; sourceTree = "<group>"; };
+		BB0000080000000000000001 /* ZhixuScreens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZhixuScreens.swift; sourceTree = "<group>"; };
+		BB0000090000000000000001 /* zhixu_serif_bold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = Fonts/zhixu_serif_bold.ttf; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -44,6 +52,10 @@
 			children = (
 				BB0000010000000000000001 /* ZhixuIOSApp.swift */,
 				BB0000020000000000000001 /* ContentView.swift */,
+				BB0000060000000000000001 /* ZhixuDesign.swift */,
+				BB0000070000000000000001 /* ZhixuStore.swift */,
+				BB0000080000000000000001 /* ZhixuScreens.swift */,
+				BB0000090000000000000001 /* zhixu_serif_bold.ttf */,
 				BB0000030000000000000001 /* Assets.xcassets */,
 				BB0000040000000000000001 /* Info.plist */,
 			);
@@ -119,6 +131,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				AA0000030000000000000001 /* Assets.xcassets in Resources */,
+				AA0000070000000000000001 /* zhixu_serif_bold.ttf in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -153,6 +166,9 @@
 			files = (
 				AA0000010000000000000001 /* ZhixuIOSApp.swift in Sources */,
 				AA0000020000000000000001 /* ContentView.swift in Sources */,
+				AA0000040000000000000001 /* ZhixuDesign.swift in Sources */,
+				AA0000050000000000000001 /* ZhixuStore.swift in Sources */,
+				AA0000060000000000000001 /* ZhixuScreens.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -170,7 +186,7 @@
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GCC_NO_COMMON_BLOCKS = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = iphoneos;
@@ -191,7 +207,7 @@
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GCC_NO_COMMON_BLOCKS = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				SDKROOT = iphoneos;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				VALIDATE_PRODUCT = YES;
