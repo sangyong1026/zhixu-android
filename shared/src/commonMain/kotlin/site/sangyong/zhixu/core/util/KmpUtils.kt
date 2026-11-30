@@ -1,5 +1,6 @@
 package site.sangyong.zhixu.core.util
 
+import site.sangyong.zhixu.core.platform.platformCurrentEpochMillis
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.log10
@@ -167,4 +168,4 @@ fun formatScientific2(value: Double): String {
 /**
  * Temporary Phase 0 clock wrapper (replaced by expect/actual in Phase 1).
  */
-fun currentEpochMillis(): Long = System.currentTimeMillis()
+fun currentEpochMillis(): Long = platformCurrentEpochMillis()

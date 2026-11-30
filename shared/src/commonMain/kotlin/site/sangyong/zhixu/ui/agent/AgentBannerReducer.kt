@@ -40,7 +40,7 @@ data class RunningAgentBanner(
  * Pure state transitions for the home top AI assistant status banner so background completions,
  * pauses, and cancellations stay visible until opened, viewed in the assistant tab, or dismissed.
  */
-internal object AgentBannerReducer {
+object AgentBannerReducer {
 
     fun classifyStatus(taskState: String): AgentBannerStatus? = when (taskState) {
         "running" -> AgentBannerStatus.RUNNING

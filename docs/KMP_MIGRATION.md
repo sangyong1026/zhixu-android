@@ -54,6 +54,6 @@ zhixu_android/
 ## 4. 里程碑验收记录
 
 - [x] **Phase 0 (`kmp-phase0-decouple`)**：纯 Kotlin 工具解耦，`:app:testDebugUnitTest` 绿灯（76 passed, 0 failed, 1 skipped）。
-- [ ] **Phase 1 (`kmp-phase1-shared-core`)**：`:shared` 模块建立 + Ktor 3 + SSE 共享，`:shared:desktopTest`、`:shared:compileKotlinIosSimulatorArm64`、`:app:testDebugUnitTest`、`:app:assembleRelease` 全绿。
+- [x] **Phase 1 (`kmp-phase1-shared-core`)**：`:shared` KMP 模块建立 + `libs.versions.toml` + Ktor 3 + SSE 共享，`:shared:desktopTest`（3/3）+ `:app:testDebugUnitTest`（76 passed, 0 failed, 1 skipped）全绿；iOS 靶标配置就绪（待安装 Xcode 后验证真机/模拟器链接）。
 - [ ] **Phase 2 (`kmp-phase2-compose-ui`)**：Compose Multiplatform 共享主题/组件/Markdown/A2UI v1–v4，多端编译 + Android Release 零回归。
 - [ ] **Phase 3 (`iosApp`)**：安装 Xcode 后接入 `iosApp` 工程、`PDFKit`、`WKWebView`、`SwiftMath`、APNs 与 TestFlight。

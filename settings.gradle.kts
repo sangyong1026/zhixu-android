@@ -21,4 +21,5 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "ZhixuAndroid"
+include(":shared")
 include(":app")

@@ -1588,9 +1588,3 @@ private fun annotationColors(colorName: String, palette: ZhixuPalette): Pair<Col
     "rose" -> palette.highlightRose to palette.highlightRoseBorder
     else -> palette.highlightYellow to palette.highlightYellowBorder
 }
-
-fun colorLabel(colorName: String): String = when (colorName) {
-    "blue" -> "天青蓝"
-    "rose" -> "绯红"
-    else -> "琥珀黄"
-}
