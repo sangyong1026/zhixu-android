@@ -8,7 +8,7 @@
 
 | 分支 / 标签 | 定位 | 规则 |
 |---|---|---|
-| `main` (`273d1b5`) | 生产稳定线 | 已合入真机验收通过的 Phase 0–2 架构（原始纯原生回退点保留在 `v1.5.5` / `3f64a58`）。 |
+| `main` (`v1.6.0` / `vc38`) | 生产稳定线 | 已合入真机验收通过的 Phase 0–2.5A 架构并发布 Android OTA `v1.6.0 (vc38)`（原始纯原生回退点保留在 `v1.5.5` / `3f64a58`）。 |
 | `feat/kmp-architecture` | Phase 0–2 演进分支 | 已合入 `main`。 |
 | `feat/kmp-phase2.5-domain` | Phase 2.5A 领域共享分支 | 抽离 `ZhixuGateway` 跨平台接口，将 `AgentSessionCoordinator` 与核心业务 Controller 迁入 `:shared`，等待真机回归后合入 `main`。 |
 | `kmp-phase0-decouple` (`b59c274`) | Phase 0 标签 | 清理核心逻辑内 JVM / Android 强耦合（`BigDecimal`、`URI`、`Character`、`String.format`、`System.currentTimeMillis`）。 |
