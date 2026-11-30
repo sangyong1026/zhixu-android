@@ -389,7 +389,7 @@ private fun IosMainShell(
                     )
                     IosTab.AGENT -> IosAgentTab(
                         coordinator = agentCoordinator,
-                        baseUrl = gateway.client.originOf(gateway.client.normalizeBaseUrl("")),
+                        baseUrl = gateway.client.originOf(gateway.currentBaseUrl),
                         onOpenPreview = { title, url -> overlay = IosOverlay.WebPreview(title, url) }
                     )
                     IosTab.ACCOUNT -> IosAccountTab(

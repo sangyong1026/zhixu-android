@@ -160,8 +160,11 @@ class ZhixuIosGateway : ZhixuGateway {
     private val defaults = NSUserDefaults.standardUserDefaults
     private val sseScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    private var cachedBaseUrl: String = defaults.stringForKey(KEY_BASE_URL)?.takeIf { it.isNotBlank() }
-        ?: ZHIXU_DEFAULT_BASE_URL
+    private var cachedBaseUrl: String = defaults.stringForKey(KEY_BASE_URL)
+        ?.takeIf { it.isNotBlank() && it != "https://www.sangyong.site" }
+        ?: ZHIXU_DEFAULT_BASE_URL.also { defaults.setObject(it, forKey = KEY_BASE_URL) }
+
+    val currentBaseUrl: String get() = cachedBaseUrl
     private var cachedCsrf: String = defaults.stringForKey(KEY_CSRF).orEmpty()
 
     private val cookieStorage = IosPersistedCookieStorage(defaults) { csrf ->

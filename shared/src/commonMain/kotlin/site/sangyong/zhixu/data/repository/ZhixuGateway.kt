@@ -26,7 +26,7 @@ import site.sangyong.zhixu.data.model.SpeakerSource
 import site.sangyong.zhixu.data.model.SpeakerStatusResponse
 import site.sangyong.zhixu.data.prefs.AppSettings
 
-const val ZHIXU_DEFAULT_BASE_URL: String = "https://www.sangyong.site"
+const val ZHIXU_DEFAULT_BASE_URL: String = "https://zhixu.sangyong.site"
 const val ZHIXU_AGENT_MAX_FILE_BYTES: Long = 20L * 1024L * 1024L
 
 /**

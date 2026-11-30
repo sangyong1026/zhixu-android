@@ -53,10 +53,10 @@ private class FakeZhixuGateway : ZhixuGateway {
     var sseEmitter: ((AgentSseEvent) -> Unit)? = null
     var loggedInUser: String? = "sean"
 
-    override suspend fun getSavedBaseUrl(): String = "https://www.sangyong.site"
+    override suspend fun getSavedBaseUrl(): String = "https://zhixu.sangyong.site"
     override suspend fun getSavedUsername(): String? = loggedInUser
     override suspend fun getSavedRole(): String? = "admin"
-    override suspend fun currentOrigin(): String = "https://www.sangyong.site"
+    override suspend fun currentOrigin(): String = "https://zhixu.sangyong.site"
     override suspend fun currentUsername(): String? = loggedInUser
     override suspend fun checkSession(): SessionResponse =
         SessionResponse(authenticated = true, username = "sean", role = "admin", aiEnabled = true)
@@ -176,7 +176,7 @@ class SharedDomainControllersTest {
         val fake = FakeZhixuGateway()
         val login = LoginController(fake, this)
         advanceUntilIdle()
-        assertEquals("https://www.sangyong.site", login.uiState.value.serverUrl)
+        assertEquals("https://zhixu.sangyong.site", login.uiState.value.serverUrl)
         assertEquals("sean", login.uiState.value.username)
 
         login.updatePassword("")

@@ -129,7 +129,7 @@ class ZhixuKtorClient(
 
     fun normalizeBaseUrl(raw: String): String {
         val t = raw.trim().trimEnd('/')
-        if (t.isEmpty()) return "https://www.sangyong.site"
+        if (t.isEmpty()) return "https://zhixu.sangyong.site"
         return if (t.startsWith("http://") || t.startsWith("https://")) t else "https://$t"
     }
 
