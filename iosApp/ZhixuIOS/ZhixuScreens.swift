@@ -3578,11 +3578,43 @@ struct ZhixuActivityShareSheet: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
 
-// MARK: - Native Apple PDFKit Reader (with Live Programmatic Sync Jump Support)
+// MARK: - Native Apple PDFKit Reader (Live Sync + Selection Annotation Menu + Cloud Highlights)
+
+struct ZhixuPdfTextSelectionPayload: Identifiable {
+    let id = UUID()
+    let page: Int
+    let quote: String
+    let rects: [IosNormRect]
+}
+
+private final class ZhixuHighlightTapDelegate: NSObject, UIGestureRecognizerDelegate {
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        true
+    }
+}
 
 final class ZhixuSyncPDFView: PDFView {
     var onReadyForInitialJump: (() -> Void)?
+    var onAnnotateSelection: ((ZhixuPdfTextSelectionPayload, Bool) -> Void)?
+    var onTapAnnotationId: ((String) -> Void)?
     private var didLayoutWithNonZeroBounds = false
+    private let highlightTapDelegate = ZhixuHighlightTapDelegate()
+    private var tapRecognizerInstalled = false
+
+    private static let annotateMenuId = UIAction.Identifier("site.sangyong.zhixu.pdf.annotate")
+    private static let highlightMenuId = UIAction.Identifier("site.sangyong.zhixu.pdf.highlight")
+
+    func installHighlightTapIfNeeded() {
+        guard !tapRecognizerInstalled else { return }
+        tapRecognizerInstalled = true
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleAnnotationTap(_:)))
+        tap.cancelsTouchesInView = false
+        tap.delegate = highlightTapDelegate
+        addGestureRecognizer(tap)
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -3596,6 +3628,102 @@ final class ZhixuSyncPDFView: PDFView {
 
     func resetInitialLayoutFlag() {
         didLayoutWithNonZeroBounds = bounds.width > 1 && bounds.height > 1
+    }
+
+    override func buildMenu(with builder: any UIMenuBuilder) {
+        super.buildMenu(with: builder)
+        guard onAnnotateSelection != nil,
+              builder.action(for: Self.annotateMenuId) == nil,
+              let raw = currentSelection?.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return
+        }
+        let annotateAction = UIAction(
+            title: "批注",
+            image: UIImage(systemName: "highlighter"),
+            identifier: Self.annotateMenuId
+        ) { [weak self] _ in
+            self?.emitSelectionPayload(quickHighlight: false)
+        }
+        let highlightAction = UIAction(
+            title: "高亮",
+            image: UIImage(systemName: "pencil.tip"),
+            identifier: Self.highlightMenuId
+        ) { [weak self] _ in
+            self?.emitSelectionPayload(quickHighlight: true)
+        }
+        let zhixuMenu = UIMenu(
+            title: "",
+            options: .displayInline,
+            children: [annotateAction, highlightAction]
+        )
+        if builder.menu(for: .standardEdit) != nil {
+            builder.insertSibling(zhixuMenu, beforeMenu: .standardEdit)
+        } else {
+            builder.insertChild(zhixuMenu, atStartOfMenu: .root)
+        }
+    }
+
+    private func emitSelectionPayload(quickHighlight: Bool) {
+        guard let onAnnotateSelection,
+              let selection = currentSelection,
+              let doc = document else { return }
+        let quote = (selection.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !quote.isEmpty else { return }
+
+        guard let primaryPage = selection.pages.first else { return }
+        let pageIdx = doc.index(for: primaryPage) + 1
+        let crop = primaryPage.bounds(for: .cropBox)
+        var normRects: [IosNormRect] = []
+        if crop.width > 1 && crop.height > 1 {
+            for lineSel in selection.selectionsByLine() {
+                guard lineSel.pages.contains(primaryPage) else { continue }
+                let b = lineSel.bounds(for: primaryPage)
+                guard !b.isNull, !b.isEmpty, b.width > 0.5, b.height > 0.5 else { continue }
+                let nx = max(0, min(1, Float((b.minX - crop.minX) / crop.width)))
+                let ny = max(0, min(1, Float((crop.maxY - b.maxY) / crop.height)))
+                let nw = max(0.002, min(1 - nx, Float(b.width / crop.width)))
+                let nh = max(0.002, min(1 - ny, Float(b.height / crop.height)))
+                normRects.append(IosNormRect(x: nx, y: ny, w: nw, h: nh))
+            }
+            if normRects.isEmpty {
+                let b = selection.bounds(for: primaryPage)
+                if !b.isNull, !b.isEmpty, b.width > 0.5, b.height > 0.5 {
+                    let nx = max(0, min(1, Float((b.minX - crop.minX) / crop.width)))
+                    let ny = max(0, min(1, Float((crop.maxY - b.maxY) / crop.height)))
+                    let nw = max(0.002, min(1 - nx, Float(b.width / crop.width)))
+                    let nh = max(0.002, min(1 - ny, Float(b.height / crop.height)))
+                    normRects.append(IosNormRect(x: nx, y: ny, w: nw, h: nh))
+                }
+            }
+        }
+        clearSelection()
+        onAnnotateSelection(
+            ZhixuPdfTextSelectionPayload(page: pageIdx, quote: quote, rects: normRects),
+            quickHighlight
+        )
+    }
+
+    @objc private func handleAnnotationTap(_ gesture: UITapGestureRecognizer) {
+        guard gesture.state == .ended,
+              let onTapAnnotationId,
+              currentSelection == nil else { return }
+        let pt = gesture.location(in: self)
+        guard let page = page(for: pt, nearest: false) else { return }
+        let pagePt = convert(pt, to: page)
+        if let hit = page.annotation(at: pagePt),
+           let uname = hit.userName,
+           uname.hasPrefix("zhixu:") {
+            onTapAnnotationId(String(uname.dropFirst("zhixu:".count)))
+            return
+        }
+        for ann in page.annotations.reversed() {
+            guard let uname = ann.userName, uname.hasPrefix("zhixu:") else { continue }
+            if ann.bounds.insetBy(dx: -5, dy: -5).contains(pagePt) {
+                onTapAnnotationId(String(uname.dropFirst("zhixu:".count)))
+                return
+            }
+        }
     }
 
     var innerScrollView: UIScrollView? {
@@ -3637,7 +3765,10 @@ struct PDFKitRepresentable: UIViewRepresentable {
     var targetPage: Int? = nil
     var jumpNonce: Int = 0
     var isHorizontalPaging: Bool = false
+    var annotations: [PaperAnnotationDto] = []
     var onUserPageChanged: ((Int, Int) -> Void)? = nil
+    var onAnnotateSelection: ((ZhixuPdfTextSelectionPayload, Bool) -> Void)? = nil
+    var onTapAnnotationId: ((String) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -3646,14 +3777,18 @@ struct PDFKitRepresentable: UIViewRepresentable {
     func makeUIView(context: Context) -> ZhixuSyncPDFView {
         let view = ZhixuSyncPDFView()
         view.autoScales = true
+        view.installHighlightTapIfNeeded()
         context.coordinator.applyPagingModeIfNeeded(in: view, isHorizontal: isHorizontalPaging)
         view.backgroundColor = UIColor.systemBackground
+        view.onAnnotateSelection = onAnnotateSelection
+        view.onTapAnnotationId = onTapAnnotationId
         context.coordinator.pdfView = view
         view.onReadyForInitialJump = { [weak coordinator = context.coordinator, weak view] in
             guard let coordinator, let view else { return }
             coordinator.performPendingInitialJump(in: view)
         }
-        context.coordinator.loadDocumentIfNeeded(in: view, filePath: filePath, initialPage: targetPage)
+        let reloaded = context.coordinator.loadDocumentIfNeeded(in: view, filePath: filePath, initialPage: targetPage)
+        context.coordinator.syncAnnotationsIfNeeded(in: view, annotations: annotations, force: reloaded)
         context.coordinator.lastJumpNonce = jumpNonce
         NotificationCenter.default.addObserver(
             context.coordinator,
@@ -3667,8 +3802,11 @@ struct PDFKitRepresentable: UIViewRepresentable {
     func updateUIView(_ uiView: ZhixuSyncPDFView, context: Context) {
         context.coordinator.parent = self
         context.coordinator.pdfView = uiView
+        uiView.onAnnotateSelection = onAnnotateSelection
+        uiView.onTapAnnotationId = onTapAnnotationId
         context.coordinator.applyPagingModeIfNeeded(in: uiView, isHorizontal: isHorizontalPaging)
         let reloaded = context.coordinator.loadDocumentIfNeeded(in: uiView, filePath: filePath, initialPage: targetPage)
+        context.coordinator.syncAnnotationsIfNeeded(in: uiView, annotations: annotations, force: reloaded)
         if !reloaded, let syncPage = targetPage {
             let nonceChanged = context.coordinator.lastJumpNonce != jumpNonce
             let targetChanged = context.coordinator.lastRequestedTargetPage != syncPage
@@ -3689,9 +3827,106 @@ struct PDFKitRepresentable: UIViewRepresentable {
         var pendingInitialPage: Int? = nil
         var programmaticSuppressUntil: TimeInterval = 0
         var lastIsHorizontal: Bool? = nil
+        var lastAnnotationsSignature: String = ""
 
         init(_ parent: PDFKitRepresentable) {
             self.parent = parent
+        }
+
+        private func highlightFillColor(for rawColor: String) -> UIColor {
+            switch rawColor {
+            case "blue":
+                return UIColor(red: 0xA8 / 255.0, green: 0xCC / 255.0, blue: 0xF5 / 255.0, alpha: 0.44)
+            case "rose":
+                return UIColor(red: 0xF2 / 255.0, green: 0xB4 / 255.0, blue: 0xBC / 255.0, alpha: 0.44)
+            default:
+                return UIColor(red: 0xF6 / 255.0, green: 0xDC / 255.0, blue: 0x73 / 255.0, alpha: 0.44)
+            }
+        }
+
+        private func highlightStrokeColor(for rawColor: String) -> UIColor {
+            switch rawColor {
+            case "blue":
+                return UIColor(red: 0x2F / 255.0, green: 0x6F / 255.0, blue: 0xB3 / 255.0, alpha: 0.9)
+            case "rose":
+                return UIColor(red: 0xB8 / 255.0, green: 0x43 / 255.0, blue: 0x52 / 255.0, alpha: 0.9)
+            default:
+                return UIColor(red: 0xC4 / 255.0, green: 0x90 / 255.0, blue: 0x10 / 255.0, alpha: 0.9)
+            }
+        }
+
+        func syncAnnotationsIfNeeded(in pdfView: ZhixuSyncPDFView, annotations: [PaperAnnotationDto], force: Bool) {
+            guard let doc = pdfView.document, doc.pageCount > 0 else { return }
+            let sig = annotations.map { ann in
+                "\(ann.id)|\(ann.page)|\(ann.color)|\(ann.rects.count)|\(ann.rect?.count ?? 0)|\(ann.updated)"
+            }.joined(separator: ";")
+            guard force || sig != lastAnnotationsSignature else { return }
+            lastAnnotationsSignature = sig
+
+            var touchedPages: Set<Int> = []
+            for pIdx in 0..<doc.pageCount {
+                guard let page = doc.page(at: pIdx) else { continue }
+                let existing = page.annotations.filter { $0.userName?.hasPrefix("zhixu:") == true }
+                if !existing.isEmpty {
+                    existing.forEach { page.removeAnnotation($0) }
+                    touchedPages.insert(pIdx)
+                }
+            }
+
+            for ann in annotations {
+                let pIdx = Int(ann.page) - 1
+                guard pIdx >= 0 && pIdx < doc.pageCount, let page = doc.page(at: pIdx) else { continue }
+                let crop = page.bounds(for: .cropBox)
+                guard crop.width > 1 && crop.height > 1 else { continue }
+
+                for r in ann.rects where r.count == 4 {
+                    let nx = CGFloat(r[0].floatValue)
+                    let ny = CGFloat(r[1].floatValue)
+                    let nw = CGFloat(r[2].floatValue)
+                    let nh = CGFloat(r[3].floatValue)
+                    let bounds = CGRect(
+                        x: crop.minX + nx * crop.width,
+                        y: crop.maxY - (ny + nh) * crop.height,
+                        width: max(2, nw * crop.width),
+                        height: max(2, nh * crop.height)
+                    )
+                    let pdfAnn = PDFAnnotation(bounds: bounds, forType: .highlight, withProperties: nil)
+                    pdfAnn.color = highlightFillColor(for: ann.color)
+                    pdfAnn.userName = "zhixu:\(ann.id)"
+                    page.addAnnotation(pdfAnn)
+                    touchedPages.insert(pIdx)
+                }
+
+                if let box = ann.rect, box.count == 4 {
+                    let nx = CGFloat(box[0].floatValue)
+                    let ny = CGFloat(box[1].floatValue)
+                    let nw = CGFloat(box[2].floatValue)
+                    let nh = CGFloat(box[3].floatValue)
+                    let bounds = CGRect(
+                        x: crop.minX + nx * crop.width,
+                        y: crop.maxY - (ny + nh) * crop.height,
+                        width: max(4, nw * crop.width),
+                        height: max(4, nh * crop.height)
+                    )
+                    let pdfAnn = PDFAnnotation(bounds: bounds, forType: .square, withProperties: nil)
+                    pdfAnn.color = highlightStrokeColor(for: ann.color)
+                    pdfAnn.interiorColor = highlightFillColor(for: ann.color).withAlphaComponent(0.22)
+                    let border = PDFBorder()
+                    border.lineWidth = 1.6
+                    border.style = .dashed
+                    pdfAnn.border = border
+                    pdfAnn.userName = "zhixu:\(ann.id)"
+                    page.addAnnotation(pdfAnn)
+                    touchedPages.insert(pIdx)
+                }
+            }
+
+            for pIdx in touchedPages {
+                if let page = doc.page(at: pIdx) {
+                    pdfView.annotationsChanged(on: page)
+                }
+            }
+            pdfView.setNeedsDisplay()
         }
 
         func applyPagingModeIfNeeded(in pdfView: ZhixuSyncPDFView, isHorizontal: Bool) {
@@ -3715,6 +3950,7 @@ struct PDFKitRepresentable: UIViewRepresentable {
         func loadDocumentIfNeeded(in pdfView: ZhixuSyncPDFView, filePath: String, initialPage: Int?) -> Bool {
             guard loadedPath != filePath || pdfView.document == nil else { return false }
             loadedPath = filePath
+            lastAnnotationsSignature = ""
             guard let doc = PDFDocument(url: URL(fileURLWithPath: filePath)) else { return false }
             suppressProgrammatic(for: 0.6)
             pdfView.document = doc
@@ -3788,6 +4024,20 @@ struct PDFKitRepresentable: UIViewRepresentable {
     }
 }
 
+private enum ZhixuAnnotationEditorTarget: Identifiable {
+    case create(page: Int, quote: String, rects: [IosNormRect])
+    case edit(PaperAnnotationDto)
+
+    var id: String {
+        switch self {
+        case .create(let page, let quote, _):
+            return "create_\(page)_\(quote.prefix(16))"
+        case .edit(let ann):
+            return "edit_\(ann.id)"
+        }
+    }
+}
+
 struct ZhixuPdfReaderView: View {
     @ObservedObject var store: ZhixuStore
     let route: PaperRoute
@@ -3797,6 +4047,12 @@ struct ZhixuPdfReaderView: View {
     @State private var errorMsg: String? = nil
     @State private var currentPage: Int = 1
     @State private var pageCount: Int = 0
+    @State private var annotations: [PaperAnnotationDto] = []
+    @State private var showAnnotationsSheet = false
+    @State private var editorTarget: ZhixuAnnotationEditorTarget? = nil
+    @State private var jumpTargetPage: Int? = nil
+    @State private var jumpNonce: Int = 0
+    @State private var toastMsg: String? = nil
     @State private var shareItem: ZhixuShareItem? = nil
 
     private var useNightInvert: Bool {
@@ -3832,7 +4088,26 @@ struct ZhixuPdfReaderView: View {
                         filePath: localPath,
                         currentPage: $currentPage,
                         pageCount: $pageCount,
-                        isHorizontalPaging: store.appSettings.pdfPagingMode == .horizontal
+                        targetPage: jumpTargetPage,
+                        jumpNonce: jumpNonce,
+                        isHorizontalPaging: store.appSettings.pdfPagingMode == .horizontal,
+                        annotations: annotations,
+                        onAnnotateSelection: { payload, quickHighlight in
+                            if quickHighlight {
+                                quickSaveHighlight(payload)
+                            } else {
+                                editorTarget = .create(
+                                    page: payload.page,
+                                    quote: payload.quote,
+                                    rects: payload.rects
+                                )
+                            }
+                        },
+                        onTapAnnotationId: { annId in
+                            if let found = annotations.first(where: { $0.id == annId }) {
+                                editorTarget = .edit(found)
+                            }
+                        }
                     )
                     .colorInvert(enabled: useNightInvert)
                     .ignoresSafeArea(.container, edges: .bottom)
@@ -3846,15 +4121,28 @@ struct ZhixuPdfReaderView: View {
                     }
                 }
 
-                if pageCount > 0 {
-                    Text("\(currentPage) / \(pageCount)")
-                        .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(Color.zhixuInkPrimary)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 7)
-                        .zhixuLiquidGlass(in: Capsule())
-                        .padding(.bottom, 16)
+                VStack(spacing: 8) {
+                    if let toastMsg {
+                        Text(toastMsg)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(Color.zhixuLiveGreen)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 7)
+                            .background(Color.zhixuLiveGreenWash, in: Capsule())
+                            .overlay(Capsule().stroke(Color.zhixuLiveGreenBorder, lineWidth: 0.7))
+                            .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    }
+
+                    if pageCount > 0 {
+                        Text("\(currentPage) / \(pageCount)")
+                            .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(Color.zhixuInkPrimary)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 7)
+                            .zhixuLiquidGlass(in: Capsule())
+                    }
                 }
+                .padding(.bottom, 16)
             } else {
                 VStack(spacing: 12) {
                     ProgressView().tint(Color.zhixuCinnabar)
@@ -3868,8 +4156,21 @@ struct ZhixuPdfReaderView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
-            if let localPath {
-                ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    showAnnotationsSheet = true
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "highlighter")
+                        if !annotations.isEmpty {
+                            Text("\(annotations.count)")
+                                .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                        }
+                    }
+                }
+                .accessibilityLabel("批注与笔记")
+
+                if let localPath {
                     Button {
                         if let url = ZhixuShareHelper.prepareSharePdfUrl(sourcePath: localPath, title: route.title) {
                             shareItem = ZhixuShareItem(items: [url])
@@ -3881,6 +4182,59 @@ struct ZhixuPdfReaderView: View {
                 }
             }
         }
+        .sheet(item: $editorTarget) { target in
+            ZhixuAnnotationEditorSheet(
+                store: store,
+                paperId: route.paperId,
+                target: target,
+                onSaved: { saved in
+                    Task { @MainActor in
+                        if let idx = annotations.firstIndex(where: { $0.id == saved.id }) {
+                            annotations[idx] = saved
+                            showToast("批注已更新并同步")
+                        } else {
+                            annotations.append(saved)
+                            showToast("批注已同步到知序")
+                        }
+                    }
+                },
+                onDeleted: { deletedId in
+                    Task { @MainActor in
+                        annotations.removeAll { $0.id == deletedId }
+                        showToast("已删除批注")
+                    }
+                }
+            )
+            .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showAnnotationsSheet) {
+            ZhixuPaperAnnotationsListSheet(
+                store: store,
+                paperId: route.paperId,
+                paperTitle: route.title,
+                totalPages: max(pageCount, 1),
+                currentPage: currentPage,
+                annotations: $annotations,
+                onJumpToPage: { page in
+                    showAnnotationsSheet = false
+                    jumpTargetPage = page
+                    jumpNonce += 1
+                },
+                onEditAnnotation: { ann in
+                    showAnnotationsSheet = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                        editorTarget = .edit(ann)
+                    }
+                },
+                onAddPageNote: {
+                    showAnnotationsSheet = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                        editorTarget = .create(page: max(currentPage, 1), quote: "", rects: [])
+                    }
+                }
+            )
+            .presentationDetents([.medium, .large])
+        }
         .sheet(item: $shareItem) { item in
             ZhixuActivityShareSheet(items: item.items)
         }
@@ -3889,6 +4243,13 @@ struct ZhixuPdfReaderView: View {
         }
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = store.appSettings.keepScreenOn
+            store.bridge.loadPaperAnnotationsAsync(
+                paperId: route.paperId,
+                onSuccess: { list in
+                    Task { @MainActor in self.annotations = list }
+                },
+                onError: { _ in }
+            )
             guard localPath == nil else { return }
             store.bridge.ensurePaperReadablePathAsync(
                 paperId: route.paperId,
@@ -3903,6 +4264,434 @@ struct ZhixuPdfReaderView: View {
         }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
+        }
+    }
+
+    private func quickSaveHighlight(_ payload: ZhixuPdfTextSelectionPayload) {
+        let color = store.appSettings.defaultHighlightColor
+        store.bridge.addPaperAnnotationAsync(
+            paperId: route.paperId,
+            page: Int32(payload.page),
+            color: color,
+            quote: payload.quote,
+            noteText: "",
+            rects: payload.rects,
+            onSuccess: { created in
+                Task { @MainActor in
+                    self.annotations.append(created)
+                    self.showToast("已高亮并同步")
+                }
+            },
+            onError: { err in
+                Task { @MainActor in
+                    self.showToast("保存失败：\(err)")
+                }
+            }
+        )
+    }
+
+    private func showToast(_ text: String) {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            toastMsg = text
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
+            if toastMsg == text {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    toastMsg = nil
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Native Annotation Editor & Annotations List Sheets
+
+private struct ZhixuAnnotationEditorSheet: View {
+    @ObservedObject var store: ZhixuStore
+    let paperId: String
+    let target: ZhixuAnnotationEditorTarget
+    let onSaved: (PaperAnnotationDto) -> Void
+    let onDeleted: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var selectedColor: String = "yellow"
+    @State private var noteText: String = ""
+    @State private var isSaving: Bool = false
+    @State private var errorMsg: String? = nil
+    @State private var showDeleteConfirm: Bool = false
+
+    private let colorChoices: [(id: String, name: String, hex: UInt32)] = [
+        ("yellow", "浅黄", 0xF6DC73),
+        ("blue", "浅蓝", 0xA8CCF5),
+        ("rose", "浅粉", 0xF2B4BC)
+    ]
+
+    private var pageNum: Int32 {
+        switch target {
+        case .create(let page, _, _): return Int32(page)
+        case .edit(let ann): return ann.page
+        }
+    }
+
+    private var quoteText: String {
+        switch target {
+        case .create(_, let quote, _): return quote.trimmingCharacters(in: .whitespacesAndNewlines)
+        case .edit(let ann): return ann.quote.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+    }
+
+    private var editingAnnotation: PaperAnnotationDto? {
+        if case .edit(let ann) = target { return ann }
+        return nil
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if !quoteText.isEmpty {
+                    Section("选中原文 · 第 \(pageNum) 页") {
+                        Text("“\(quoteText)”")
+                            .font(.system(size: 13.5))
+                            .italic()
+                            .foregroundStyle(Color.zhixuInkMuted)
+                            .textSelection(.enabled)
+                    }
+                } else {
+                    Section("位置") {
+                        LabeledContent("所在页码", value: "第 \(pageNum) 页")
+                    }
+                }
+
+                Section("高亮颜色") {
+                    HStack(spacing: 12) {
+                        ForEach(colorChoices, id: \.id) { choice in
+                            let selected = selectedColor == choice.id
+                            Button {
+                                selectedColor = choice.id
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Circle()
+                                        .fill(Color(hex: choice.hex))
+                                        .frame(width: 14, height: 14)
+                                    Text(choice.name)
+                                        .font(.system(size: 13, weight: selected ? .bold : .medium))
+                                        .foregroundStyle(selected ? Color.zhixuCinnabar : Color.zhixuInkPrimary)
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(selected ? Color.zhixuRedWash : Color.zhixuPanelBg, in: Capsule())
+                                .overlay(
+                                    Capsule()
+                                        .stroke(selected ? Color.zhixuRedWashBorder : Color.zhixuHairline, lineWidth: 0.8)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+
+                Section("个人理解与笔记") {
+                    TextEditor(text: $noteText)
+                        .frame(minHeight: 110)
+                        .font(.system(size: 15))
+                }
+
+                if let errorMsg, !errorMsg.isEmpty {
+                    Section {
+                        Text(errorMsg)
+                            .font(.system(size: 13))
+                            .foregroundStyle(Color.zhixuCinnabar)
+                    }
+                }
+
+                if editingAnnotation != nil {
+                    Section {
+                        Button(role: .destructive) {
+                            showDeleteConfirm = true
+                        } label: {
+                            HStack {
+                                Spacer()
+                                Text("删除这条批注")
+                                    .font(.system(size: 15, weight: .semibold))
+                                Spacer()
+                            }
+                        }
+                        .disabled(isSaving)
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Color.zhixuPaperBg.ignoresSafeArea())
+            .navigationTitle(editingAnnotation != nil ? "编辑批注" : (quoteText.isEmpty ? "添加本页笔记" : "添加划词批注"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("取消") { dismiss() }
+                        .disabled(isSaving)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        save()
+                    } label: {
+                        if isSaving {
+                            ProgressView().scaleEffect(0.8)
+                        } else {
+                            Text("保存")
+                                .fontWeight(.semibold)
+                                .foregroundStyle(Color.zhixuCinnabar)
+                        }
+                    }
+                    .disabled(isSaving || (quoteText.isEmpty && noteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+                }
+            }
+            .onAppear {
+                switch target {
+                case .create:
+                    selectedColor = store.appSettings.defaultHighlightColor
+                    noteText = ""
+                case .edit(let ann):
+                    selectedColor = ann.color.isEmpty ? "yellow" : ann.color
+                    noteText = ann.text
+                }
+            }
+            .confirmationDialog("确认删除这条批注？", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
+                if let ann = editingAnnotation {
+                    Button("删除批注", role: .destructive) {
+                        deleteAnnotation(ann.id)
+                    }
+                }
+                Button("取消", role: .cancel) {}
+            }
+        }
+    }
+
+    private func save() {
+        isSaving = true
+        errorMsg = nil
+        switch target {
+        case .create(let page, let quote, let rects):
+            store.bridge.addPaperAnnotationAsync(
+                paperId: paperId,
+                page: Int32(page),
+                color: selectedColor,
+                quote: quote,
+                noteText: noteText,
+                rects: rects,
+                onSuccess: { created in
+                    Task { @MainActor in
+                        isSaving = false
+                        onSaved(created)
+                        dismiss()
+                    }
+                },
+                onError: { err in
+                    Task { @MainActor in
+                        isSaving = false
+                        errorMsg = err
+                    }
+                }
+            )
+        case .edit(let ann):
+            let normRects: [IosNormRect] = ann.rects.compactMap { r in
+                guard r.count == 4 else { return nil }
+                return IosNormRect(x: r[0].floatValue, y: r[1].floatValue, w: r[2].floatValue, h: r[3].floatValue)
+            }
+            let boxRect: IosNormRect? = {
+                guard let b = ann.rect, b.count == 4 else { return nil }
+                return IosNormRect(x: b[0].floatValue, y: b[1].floatValue, w: b[2].floatValue, h: b[3].floatValue)
+            }()
+            store.bridge.updatePaperAnnotationAsync(
+                paperId: paperId,
+                annotationId: ann.id,
+                page: ann.page,
+                color: selectedColor,
+                quote: ann.quote,
+                noteText: noteText,
+                rects: normRects,
+                boxRect: boxRect,
+                onSuccess: { updated in
+                    Task { @MainActor in
+                        isSaving = false
+                        onSaved(updated)
+                        dismiss()
+                    }
+                },
+                onError: { err in
+                    Task { @MainActor in
+                        isSaving = false
+                        errorMsg = err
+                    }
+                }
+            )
+        }
+    }
+
+    private func deleteAnnotation(_ annId: String) {
+        isSaving = true
+        store.bridge.deletePaperAnnotationAsync(
+            paperId: paperId,
+            annotationId: annId,
+            onSuccess: {
+                Task { @MainActor in
+                    isSaving = false
+                    onDeleted(annId)
+                    dismiss()
+                }
+            },
+            onError: { err in
+                Task { @MainActor in
+                    isSaving = false
+                    errorMsg = err
+                }
+            }
+        )
+    }
+}
+
+private struct ZhixuPaperAnnotationsListSheet: View {
+    @ObservedObject var store: ZhixuStore
+    let paperId: String
+    let paperTitle: String
+    let totalPages: Int
+    let currentPage: Int
+    @Binding var annotations: [PaperAnnotationDto]
+    let onJumpToPage: (Int) -> Void
+    let onEditAnnotation: (PaperAnnotationDto) -> Void
+    let onAddPageNote: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var shareItem: ZhixuShareItem? = nil
+
+    private func colorDotHex(_ raw: String) -> UInt32 {
+        switch raw {
+        case "blue": return 0xA8CCF5
+        case "rose": return 0xF2B4BC
+        default: return 0xF6DC73
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if annotations.isEmpty {
+                    ContentUnavailableView(
+                        "暂无批注与笔记",
+                        systemImage: "highlighter",
+                        description: Text("在 PDF 上长按选中文字，点菜单「批注」或「高亮」；也可以点击右上角 + 添加本页笔记。")
+                    )
+                    .background(Color.zhixuPaperBg.ignoresSafeArea())
+                } else {
+                    let sorted = annotations.sorted {
+                        if $0.page != $1.page { return $0.page < $1.page }
+                        return $0.created < $1.created
+                    }
+                    List {
+                        ForEach(sorted, id: \.id) { ann in
+                            Button {
+                                onJumpToPage(Int(ann.page))
+                            } label: {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack(spacing: 6) {
+                                        Circle()
+                                            .fill(Color(hex: colorDotHex(ann.color)))
+                                            .frame(width: 9, height: 9)
+                                        Text("第 \(ann.page) 页")
+                                            .font(.system(size: 12, weight: .bold))
+                                            .foregroundStyle(Color.zhixuCinnabar)
+                                        Spacer()
+                                        Button("编辑") {
+                                            onEditAnnotation(ann)
+                                        }
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .buttonStyle(.borderless)
+                                    }
+                                    let q = ann.quote.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    if !q.isEmpty {
+                                        Text("“\(q)”")
+                                            .font(.system(size: 12.5))
+                                            .italic()
+                                            .foregroundStyle(Color.zhixuInkMuted)
+                                            .lineLimit(3)
+                                    }
+                                    let t = ann.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    if !t.isEmpty {
+                                        Text(t)
+                                            .font(.system(size: 14))
+                                            .foregroundStyle(Color.zhixuInkPrimary)
+                                            .lineLimit(4)
+                                    }
+                                }
+                                .padding(.vertical, 4)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .swipeActions(edge: .trailing) {
+                                Button(role: .destructive) {
+                                    store.bridge.deletePaperAnnotationAsync(
+                                        paperId: paperId,
+                                        annotationId: ann.id,
+                                        onSuccess: {
+                                            Task { @MainActor in
+                                                annotations.removeAll { $0.id == ann.id }
+                                            }
+                                        },
+                                        onError: { _ in }
+                                    )
+                                } label: {
+                                    Label("删除", systemImage: "trash")
+                                }
+                            }
+                        }
+                    }
+                    .listStyle(.insetGrouped)
+                    .scrollContentBackground(.hidden)
+                    .background(Color.zhixuPaperBg.ignoresSafeArea())
+                }
+            }
+            .navigationTitle("批注与笔记（\(annotations.count)）")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarLeading) {
+                    Button {
+                        onAddPageNote()
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .accessibilityLabel("添加第 \(currentPage) 页笔记")
+
+                    if !annotations.isEmpty {
+                        Button {
+                            exportMarkdown()
+                        } label: {
+                            Image(systemName: "square.and.arrow.up")
+                        }
+                        .accessibilityLabel("导出批注 Markdown")
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
+                        .fontWeight(.semibold)
+                }
+            }
+            .sheet(item: $shareItem) { share in
+                ZhixuActivityShareSheet(items: share.items)
+            }
+        }
+    }
+
+    private func exportMarkdown() {
+        let md = store.bridge.buildAnnotationsMarkdown(
+            paperTitle: paperTitle,
+            totalPages: Int32(totalPages),
+            annotations: annotations
+        )
+        let safe = paperTitle
+            .replacingOccurrences(of: "[/\\\\:*?\"<>|\\n\\r]+", with: "_", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = safe.isEmpty ? "paper_notes" : String(safe.prefix(40))
+        let dest = FileManager.default.temporaryDirectory.appendingPathComponent("\(base)_批注.md")
+        if (try? md.write(to: dest, atomically: true, encoding: .utf8)) != nil {
+            shareItem = ZhixuShareItem(items: [dest])
         }
     }
 }

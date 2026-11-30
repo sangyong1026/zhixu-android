@@ -10,8 +10,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import site.sangyong.zhixu.data.model.ActiveSpeakerSession
 import site.sangyong.zhixu.data.model.MaterialAttachmentDto
+import site.sangyong.zhixu.data.model.PaperAnnotationDto
 import site.sangyong.zhixu.data.model.PaperDto
 import site.sangyong.zhixu.data.model.ReadingOverviewResponse
+import site.sangyong.zhixu.data.model.SaveAnnotationRequest
 import site.sangyong.zhixu.data.model.SpeakerSlide
 import site.sangyong.zhixu.data.model.researchLayoutDisplayName
 import site.sangyong.zhixu.data.prefs.AppSettings
@@ -31,6 +33,7 @@ import site.sangyong.zhixu.ui.library.LibraryController
 import site.sangyong.zhixu.ui.library.LibraryUiState
 import site.sangyong.zhixu.ui.login.LoginController
 import site.sangyong.zhixu.ui.login.LoginUiState
+import site.sangyong.zhixu.ui.paper.ReadingContractUtils
 import site.sangyong.zhixu.ui.speaker.SpeakerController
 import site.sangyong.zhixu.ui.speaker.SpeakerHtmlSanitizer
 import site.sangyong.zhixu.ui.speaker.SpeakerState
@@ -54,6 +57,13 @@ data class IosDeckNotesBundle(
     val slides: List<SpeakerSlide>,
     val pdfNotes: List<IosDeckPdfNote>,
     val htmlNotes: List<IosDeckHtmlNote>
+)
+
+data class IosNormRect(
+    val x: Float,
+    val y: Float,
+    val w: Float,
+    val h: Float
 )
 
 data class IosCachedFileItem(
@@ -588,6 +598,102 @@ class ZhixuIosBridge {
             appendLine()
         }
     }.trimEnd()
+
+    fun loadPaperAnnotationsAsync(
+        paperId: String,
+        onSuccess: (List<PaperAnnotationDto>) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        mainScope.launch {
+            runCatching {
+                gateway.client.getPaperAnnotations(paperId)
+            }.onSuccess(onSuccess).onFailure { err ->
+                onError(gateway.formatError(err))
+            }
+        }
+    }
+
+    fun addPaperAnnotationAsync(
+        paperId: String,
+        page: Int,
+        color: String,
+        quote: String,
+        noteText: String,
+        rects: List<IosNormRect>,
+        onSuccess: (PaperAnnotationDto) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val req = SaveAnnotationRequest(
+            page = page.coerceAtLeast(1),
+            text = noteText.trim(),
+            color = color.ifBlank { "yellow" },
+            quote = quote.trim(),
+            rects = rects.map { listOf(it.x, it.y, it.w, it.h) }
+        )
+        mainScope.launch {
+            runCatching {
+                gateway.client.addPaperAnnotation(paperId, req)
+            }.onSuccess { created ->
+                homeController.refresh(initial = false)
+                onSuccess(created)
+            }.onFailure { err ->
+                onError(gateway.formatError(err))
+            }
+        }
+    }
+
+    fun updatePaperAnnotationAsync(
+        paperId: String,
+        annotationId: String,
+        page: Int,
+        color: String,
+        quote: String,
+        noteText: String,
+        rects: List<IosNormRect>,
+        boxRect: IosNormRect?,
+        onSuccess: (PaperAnnotationDto) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val req = SaveAnnotationRequest(
+            page = page.coerceAtLeast(1),
+            text = noteText.trim(),
+            rect = boxRect?.let { listOf(it.x, it.y, it.w, it.h) },
+            color = color.ifBlank { "yellow" },
+            quote = quote.trim(),
+            rects = rects.map { listOf(it.x, it.y, it.w, it.h) }
+        )
+        mainScope.launch {
+            runCatching {
+                gateway.client.updatePaperAnnotation(paperId, annotationId, req)
+            }.onSuccess(onSuccess).onFailure { err ->
+                onError(gateway.formatError(err))
+            }
+        }
+    }
+
+    fun deletePaperAnnotationAsync(
+        paperId: String,
+        annotationId: String,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        mainScope.launch {
+            runCatching {
+                gateway.client.deletePaperAnnotation(paperId, annotationId)
+            }.onSuccess {
+                homeController.refresh(initial = false)
+                onSuccess()
+            }.onFailure { err ->
+                onError(gateway.formatError(err))
+            }
+        }
+    }
+
+    fun buildAnnotationsMarkdown(
+        paperTitle: String,
+        totalPages: Int,
+        annotations: List<PaperAnnotationDto>
+    ): String = ReadingContractUtils.buildAnnotationsMarkdown(paperTitle, totalPages, annotations)
 }
 
 private fun <T> observeFlow(

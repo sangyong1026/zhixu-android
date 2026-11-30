@@ -58,8 +58,10 @@ import site.sangyong.zhixu.data.model.LoginRequest
 import site.sangyong.zhixu.data.model.LoginResponse
 import site.sangyong.zhixu.data.model.MaterialDto
 import site.sangyong.zhixu.data.model.OkResponse
+import site.sangyong.zhixu.data.model.PaperAnnotationDto
 import site.sangyong.zhixu.data.model.ReadingOverviewResponse
 import site.sangyong.zhixu.data.model.ReorderCategoriesRequest
+import site.sangyong.zhixu.data.model.SaveAnnotationRequest
 import site.sangyong.zhixu.data.model.SpeakerManageSourcesResponse
 import site.sangyong.zhixu.data.model.StartSpeakerRequest
 import site.sangyong.zhixu.data.model.StartSpeakerResponse
@@ -216,6 +218,41 @@ class ZhixuKtorClient(
 
     suspend fun deletePaper(paperId: String): OkResponse =
         httpClient.delete(resolveUrl("/api/literature/papers/$paperId")) {
+            applyWriteHeaders()
+        }.body()
+
+    suspend fun getPaperAnnotations(paperId: String, mid: String = "library"): List<PaperAnnotationDto> =
+        httpClient.get(resolveUrl("/api/materials/$mid/papers/$paperId/annotations")).body()
+
+    suspend fun addPaperAnnotation(
+        paperId: String,
+        request: SaveAnnotationRequest,
+        mid: String = "library"
+    ): PaperAnnotationDto =
+        httpClient.post(resolveUrl("/api/materials/$mid/papers/$paperId/annotations")) {
+            applyWriteHeaders()
+            contentType(ContentType.Application.Json)
+            setBody(request)
+        }.body()
+
+    suspend fun updatePaperAnnotation(
+        paperId: String,
+        annotationId: String,
+        request: SaveAnnotationRequest,
+        mid: String = "library"
+    ): PaperAnnotationDto =
+        httpClient.put(resolveUrl("/api/materials/$mid/papers/$paperId/annotations/$annotationId")) {
+            applyWriteHeaders()
+            contentType(ContentType.Application.Json)
+            setBody(request)
+        }.body()
+
+    suspend fun deletePaperAnnotation(
+        paperId: String,
+        annotationId: String,
+        mid: String = "library"
+    ): OkResponse =
+        httpClient.delete(resolveUrl("/api/materials/$mid/papers/$paperId/annotations/$annotationId")) {
             applyWriteHeaders()
         }.body()
 
