@@ -31,7 +31,6 @@ struct ContentView: View {
             }
         }
         .tint(Color.zhixuCinnabar)
-        .preferredColorScheme(store.resolvedColorScheme)
         .onAppear {
             store.applyWindowInterfaceStyle()
         }

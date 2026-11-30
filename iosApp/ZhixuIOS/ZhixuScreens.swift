@@ -2914,7 +2914,6 @@ struct ZhixuAccountSheetView: View {
                 Button("取消", role: .cancel) {}
             }
         }
-        .preferredColorScheme(store.resolvedColorScheme)
     }
 }
 
@@ -2933,7 +2932,6 @@ struct ZhixuSettingsSheetView: View {
                     }
                 }
         }
-        .preferredColorScheme(store.resolvedColorScheme)
     }
 }
 
