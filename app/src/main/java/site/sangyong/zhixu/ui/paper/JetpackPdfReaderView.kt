@@ -32,14 +32,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.FileProvider
 import androidx.pdf.PdfDocument
 import androidx.pdf.SandboxedPdfLoader
 import androidx.pdf.view.Highlight
 import androidx.pdf.view.PdfRect
 import androidx.pdf.view.PdfView
 import androidx.pdf.view.TextSelection
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import site.sangyong.zhixu.core.theme.ZhixuColors
 import site.sangyong.zhixu.data.model.PaperAnnotationDto
 import site.sangyong.zhixu.data.pdf.PdfColorFilterUtils
@@ -151,15 +154,26 @@ fun JetpackNativePdfView(
         lastAppliedDoc = null
         pageSizes.clear()
         programmaticSuppressUntilMs[0] = SystemClock.uptimeMillis() + 650L
-        runCatching {
+        try {
+            val file = File(pdfPath)
+            val pdfUri = runCatching {
+                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            }.getOrElse { Uri.fromFile(file) }
             val loader = SandboxedPdfLoader(context.applicationContext, Dispatchers.IO)
-            loader.openDocument(Uri.fromFile(File(pdfPath)), null)
-        }.onSuccess { doc ->
-            programmaticSuppressUntilMs[0] = SystemClock.uptimeMillis() + 650L
-            latestOnPageCountLoaded(doc.pageCount.coerceAtLeast(1))
-            pdfDocument = doc
-        }.onFailure { err ->
-            latestOnError(err)
+            val doc = withTimeoutOrNull(5_000L) {
+                loader.openDocument(pdfUri, null)
+            }
+            if (doc != null) {
+                programmaticSuppressUntilMs[0] = SystemClock.uptimeMillis() + 650L
+                latestOnPageCountLoaded(doc.pageCount.coerceAtLeast(1))
+                pdfDocument = doc
+            } else {
+                latestOnError(IllegalStateException("SandboxedPdfLoader timed out"))
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            latestOnError(t)
         }
     }
 
@@ -171,7 +185,7 @@ fun JetpackNativePdfView(
     }
 
     // Ensure PageInfo dimensions are cached for all pages with annotations or active search matches, then push highlights.
-    LaunchedEffect(pdfDocument, annotations, searchMatchRects, searchMatchPage) {
+    LaunchedEffect(pdfDocument, pdfViewRef, annotations, searchMatchRects, searchMatchPage) {
         val doc = pdfDocument ?: return@LaunchedEffect
         val total = doc.pageCount.coerceAtLeast(1)
         val neededPages0 = buildSet {

@@ -1,6 +1,8 @@
 package site.sangyong.zhixu
 
 import android.app.Application
+import android.os.Build
+import android.os.Process
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -42,6 +44,9 @@ class ZhixuApp : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && Process.isIsolated()) {
+            return
+        }
         ZhixuNotificationHelper.ensureChannels(this)
         prefs = AppPreferences(this)
         authStore = PrefsAuthStateStore(prefs, unauthorizedSignal)
