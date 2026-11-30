@@ -2,6 +2,7 @@ package site.sangyong.zhixu.data.repository
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -11,6 +12,8 @@ import kotlinx.serialization.json.buildJsonObject
 import okhttp3.Cookie
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.sse.EventSource
+import retrofit2.HttpException
+import site.sangyong.zhixu.data.prefs.AppSettings
 import site.sangyong.zhixu.core.update.UpdateCheckLogic
 import site.sangyong.zhixu.data.cache.CacheStorageStats
 import site.sangyong.zhixu.data.cache.CachedFileItem
@@ -96,8 +99,54 @@ class ZhixuRepository(
     val prefs: AppPreferences,
     val cacheManager: OfflineCacheManager,
     private val tempDir: File
-) {
+) : ZhixuGateway {
     private val api get() = network.api
+
+    override val appSettingsFlow: Flow<AppSettings> get() = prefs.appSettingsFlow
+    override val builtinFontSpFlow: Flow<Float> get() = prefs.builtinFontSpFlow
+
+    override suspend fun getSavedBaseUrl(): String = prefs.getBaseUrl()
+    override suspend fun getSavedUsername(): String? = prefs.getUsername()
+    override suspend fun getSavedRole(): String? = prefs.getRole()
+    override suspend fun getSpeakerSource(key: String): String? = prefs.getSpeakerSource(key)
+    override suspend fun setSpeakerSource(key: String, sourceId: String) = prefs.setSpeakerSource(key, sourceId)
+    override suspend fun getDismissedUnmappedIds(): Set<String> = prefs.getDismissedUnmappedIds()
+    override suspend fun addDismissedUnmappedId(sourceId: String) = prefs.addDismissedUnmappedId(sourceId)
+    override suspend fun getSpeakerReadingMode(key: String, sourceId: String): Boolean = prefs.getSpeakerReadingMode(key, sourceId)
+    override suspend fun setSpeakerReadingMode(key: String, sourceId: String, independent: Boolean) = prefs.setSpeakerReadingMode(key, sourceId, independent)
+    override suspend fun setBuiltinFontSp(sp: Float) = prefs.setBuiltinFontSp(sp)
+    override suspend fun ensureSpeakerPdfCachedPath(source: SpeakerSource, revision: Int): String =
+        ensureSpeakerPdfCached(source, revision).absolutePath
+    override suspend fun ensureSpeakerHtmlCachedPath(source: SpeakerSource, revision: Int): String =
+        ensureSpeakerHtmlCached(source, revision).absolutePath
+    override suspend fun cachePaperOfflinePath(paperId: String, fileUrl: String): String =
+        cachePaperOffline(paperId, fileUrl).absolutePath
+    override suspend fun uploadAgentFilePath(localPath: String, displayFileName: String, mimeType: String?): AgentFileDto =
+        uploadAgentFile(File(localPath), displayFileName, mimeType)
+    override suspend fun exportDeckToPdfPath(isDraft: Boolean, targetId: String): String =
+        exportDeckToPdf(isDraft = isDraft, targetId = targetId).absolutePath
+    override suspend fun downloadAgentArtifactPath(url: String, fileName: String, keyHint: String): String =
+        downloadAgentArtifact(url, fileName, keyHint).absolutePath
+    override fun openAgentEventStream(
+        taskId: String,
+        after: Int,
+        onEvent: (AgentSseEvent) -> Unit,
+        onFailure: (Throwable?) -> Unit,
+        onClosed: () -> Unit
+    ): CancellableStream {
+        val es = openAgentStream(taskId, after, onEvent, onFailure, onClosed)
+        return CancellableStream { es.cancel() }
+    }
+    override fun formatError(t: Throwable): String = network.formatThrowable(t)
+    override fun parseApiError(t: Throwable): ParsedApiError {
+        val parsed = network.parseApiError(t)
+        return ParsedApiError(
+            httpStatus = parsed.httpStatus,
+            code = parsed.code,
+            message = parsed.message
+        )
+    }
+    override fun httpStatusCode(t: Throwable): Int? = (t as? HttpException)?.code()
 
     @Volatile
     private var cachedLibraryPaperIds: Set<String>? = null
@@ -117,10 +166,10 @@ class ZhixuRepository(
         return ids
     }
 
-    suspend fun currentOrigin(): String = AppPreferences.originOf(prefs.getBaseUrl())
-    suspend fun currentUsername(): String? = prefs.getUsername()
+    override suspend fun currentOrigin(): String = AppPreferences.originOf(prefs.getBaseUrl())
+    override suspend fun currentUsername(): String? = prefs.getUsername()
 
-    suspend fun checkSession(): SessionResponse {
+    override suspend fun checkSession(): SessionResponse {
         val res = api.getSession()
         if (res.csrf.isNotEmpty()) {
             network.authStore.setCsrfTokenSync(res.csrf)
@@ -131,7 +180,7 @@ class ZhixuRepository(
         return res
     }
 
-    suspend fun login(serverUrl: String, username: String, password: String): SessionResponse {
+    override suspend fun login(serverUrl: String, username: String, password: String): SessionResponse {
         network.authStore.setBaseUrlSync(serverUrl)
         val pre = api.getSession()
         if (pre.csrf.isNotEmpty()) {
@@ -157,7 +206,7 @@ class ZhixuRepository(
         api.unregisterPushDevice(deviceId)
     }
 
-    suspend fun logout() {
+    override suspend fun logout() {
         runCatching {
             val did = prefs.getExistingPushDeviceId()
             if (!did.isNullOrBlank()) api.unregisterPushDevice(did)
@@ -167,13 +216,13 @@ class ZhixuRepository(
         prefs.clearAuth()
     }
 
-    suspend fun getActiveSpeakerSessions(): List<ActiveSpeakerSession> =
+    override suspend fun getActiveSpeakerSessions(): List<ActiveSpeakerSession> =
         api.getActiveSpeakerSessions().sessions
 
-    suspend fun getSpeakerNotes(sid: String): SpeakerNotesResponse =
+    override suspend fun getSpeakerNotes(sid: String): SpeakerNotesResponse =
         api.getSpeakerNotes(sid)
 
-    suspend fun getSpeakerStatus(sid: String): SpeakerStatusResponse =
+    override suspend fun getSpeakerStatus(sid: String): SpeakerStatusResponse =
         api.getSpeakerStatus(sid)
 
     suspend fun ensureSpeakerPdfCached(source: SpeakerSource, revision: Int): File {
@@ -200,20 +249,20 @@ class ZhixuRepository(
         }
     }
 
-    suspend fun getReadingOverview(): ReadingOverviewResponse = api.getReadingOverview()
+    override suspend fun getReadingOverview(): ReadingOverviewResponse = api.getReadingOverview()
 
     suspend fun getLiterature(): LiteratureResponse = api.getLiterature()
 
-    suspend fun createCategory(name: String): CategoryDto =
+    override suspend fun createCategory(name: String): CategoryDto =
         api.createCategory(CreateCategoryRequest(name = name.trim()))
 
-    suspend fun deleteCategory(categoryId: String): DeleteCategoryResponse =
+    override suspend fun deleteCategory(categoryId: String): DeleteCategoryResponse =
         api.deleteCategory(categoryId)
 
-    suspend fun reorderCategories(ids: List<String>, previous: List<String>): OkResponse =
+    override suspend fun reorderCategories(ids: List<String>, previous: List<String>): OkResponse =
         api.reorderCategories(ReorderCategoriesRequest(ids = ids, previous = previous))
 
-    suspend fun classifyPaper(paperId: String, categoryId: String?, title: String? = null): OkResponse {
+    override suspend fun classifyPaper(paperId: String, categoryId: String?, title: String?): OkResponse {
         val body = buildJsonObject {
             put("ids", JsonArray(listOf(JsonPrimitive(paperId))))
             put("category_id", categoryId?.takeIf { it.isNotBlank() }?.let(::JsonPrimitive) ?: JsonNull)
@@ -224,7 +273,7 @@ class ZhixuRepository(
         return api.classifyLiteratureRaw(body)
     }
 
-    suspend fun deletePaper(paperId: String): OkResponse {
+    override suspend fun deletePaper(paperId: String): OkResponse {
         val res = api.deletePaper(paperId)
         cacheManager.deletePaperCache(currentOrigin(), currentUsername(), paperId)
         return res
@@ -246,7 +295,7 @@ class ZhixuRepository(
         return tmpFile to false
     }
 
-    suspend fun isPaperOffline(paperId: String): Boolean =
+    override suspend fun isPaperOffline(paperId: String): Boolean =
         cacheManager.isPaperCached(currentOrigin(), currentUsername(), paperId)
 
     suspend fun cachePaperOffline(paperId: String, fileUrl: String): File {
@@ -262,7 +311,7 @@ class ZhixuRepository(
         return network.downloadToFile(fileUrl, dest)
     }
 
-    suspend fun removePaperOffline(paperId: String) {
+    override suspend fun removePaperOffline(paperId: String) {
         cacheManager.deletePaperCache(currentOrigin(), currentUsername(), paperId)
     }
 
@@ -811,35 +860,35 @@ class ZhixuRepository(
     }
 
     // AI Assistant / Agent repository helpers
-    suspend fun getAgentCapabilities(): AgentCapabilitiesResponse =
+    override suspend fun getAgentCapabilities(): AgentCapabilitiesResponse =
         api.getAgentCapabilities()
 
-    suspend fun getAgentConversations(): List<AgentConversationSummary> =
+    override suspend fun getAgentConversations(): List<AgentConversationSummary> =
         api.getAgentConversations().conversations
 
-    suspend fun deleteAgentConversation(conversationId: String): AgentDeleteResponse =
+    override suspend fun deleteAgentConversation(conversationId: String): AgentDeleteResponse =
         api.deleteAgentConversation(conversationId)
 
-    suspend fun getAgentTask(taskId: String): AgentTaskDto =
+    override suspend fun getAgentTask(taskId: String): AgentTaskDto =
         api.getAgentTask(taskId)
 
-    suspend fun getAgentConversation(taskId: String): AgentConversationDetailResponse =
+    override suspend fun getAgentConversation(taskId: String): AgentConversationDetailResponse =
         api.getAgentConversation(taskId)
 
-    suspend fun sendAgentMessage(
+    override suspend fun sendAgentMessage(
         instruction: String,
         operationId: String,
         conversationId: String?,
-        papers: List<AgentPaperSelection> = emptyList(),
-        annotations: List<AgentAnnotationSelection> = emptyList(),
-        fileIds: List<String> = emptyList(),
-        draftRevision: String? = null,
-        slideId: String? = null,
-        userAction: AgentUserActionPayload? = null,
-        visualIntent: String? = null,
-        researchLayout: String? = null,
-        webSearch: Boolean = false,
-        uiContext: AgentUiContextPayload? = null
+        papers: List<AgentPaperSelection>,
+        annotations: List<AgentAnnotationSelection>,
+        fileIds: List<String>,
+        draftRevision: String?,
+        slideId: String?,
+        userAction: AgentUserActionPayload?,
+        visualIntent: String?,
+        researchLayout: String?,
+        webSearch: Boolean,
+        uiContext: AgentUiContextPayload?
     ): AgentTaskDto {
         val body: JsonObject = AgentMessagePayloadBuilder.build(
             instruction = instruction,
@@ -859,25 +908,25 @@ class ZhixuRepository(
         return api.sendAgentMessage(body)
     }
 
-    suspend fun cancelAgentTask(taskId: String): AgentTaskDto =
+    override suspend fun cancelAgentTask(taskId: String): AgentTaskDto =
         api.cancelAgentTask(taskId)
 
-    suspend fun retryAgentTask(taskId: String, operationId: String): AgentTaskDto =
+    override suspend fun retryAgentTask(taskId: String, operationId: String): AgentTaskDto =
         api.retryAgentTask(taskId, AgentRetryRequest(operationId))
 
-    suspend fun getAgentFiles(): AgentFilesResponse =
+    override suspend fun getAgentFiles(): AgentFilesResponse =
         api.getAgentFiles()
 
     suspend fun uploadAgentFile(file: File, displayFileName: String, mimeType: String?): AgentFileDto =
         network.uploadAgentFile(file, displayFileName, mimeType)
 
-    suspend fun deleteAgentFile(fileId: String): AgentDeleteResponse =
+    override suspend fun deleteAgentFile(fileId: String): AgentDeleteResponse =
         api.deleteAgentFile(fileId)
 
-    suspend fun createDraftPreview(draftId: String): DeckPreviewResponse =
+    override suspend fun createDraftPreview(draftId: String): DeckPreviewResponse =
         api.createDraftPreview(draftId)
 
-    suspend fun applyDraftHistory(draftId: String, direction: String, revision: String, operationId: String): JsonObject =
+    override suspend fun applyDraftHistory(draftId: String, direction: String, revision: String, operationId: String): JsonObject =
         api.applyDraftHistory(draftId, direction, DeckHistoryRequest(revision = revision, operationId = operationId))
 
     suspend fun downloadAgentArtifact(url: String, fileName: String, keyHint: String = ""): File {

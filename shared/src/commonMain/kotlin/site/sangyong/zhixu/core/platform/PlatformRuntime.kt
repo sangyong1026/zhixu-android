@@ -7,3 +7,5 @@ expect fun platformCurrentEpochMillis(): Long
 expect fun platformName(): String
 
 expect fun createPlatformHttpClientEngine(): HttpClientEngineFactory<*>
+
+expect fun platformRandomUuid(): String

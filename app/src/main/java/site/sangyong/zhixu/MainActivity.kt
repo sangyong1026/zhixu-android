@@ -88,6 +88,7 @@ import site.sangyong.zhixu.core.theme.ZhixuColors
 import site.sangyong.zhixu.core.theme.ZhixuTheme
 import site.sangyong.zhixu.core.ui.ZhixuHairline
 import site.sangyong.zhixu.core.update.UpdateCheckLogic
+import site.sangyong.zhixu.ui.agent.uploadAndAttachUris
 import site.sangyong.zhixu.data.model.AndroidReleaseDto
 import site.sangyong.zhixu.data.model.PaperDto
 import site.sangyong.zhixu.data.prefs.AppSettings
