@@ -32,7 +32,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
-import site.sangyong.zhixu.core.platform.createPlatformHttpClientEngine
+import site.sangyong.zhixu.core.platform.createPlatformHttpClient
 import site.sangyong.zhixu.data.model.ActiveSessionsResponse
 import site.sangyong.zhixu.data.model.AgentCapabilitiesResponse
 import site.sangyong.zhixu.data.model.AgentConversationDetailResponse
@@ -74,7 +74,7 @@ class ZhixuKtorClient(
     cookiesStorage: CookiesStorage = AcceptAllCookiesStorage(),
     val json: Json = ZhixuSseParser.defaultJson
 ) {
-    private val httpClient: HttpClient = HttpClient(createPlatformHttpClientEngine()) {
+    private val httpClient: HttpClient = createPlatformHttpClient {
         expectSuccess = true
         install(ContentNegotiation) {
             json(json)
@@ -88,15 +88,16 @@ class ZhixuKtorClient(
             }
         }
         HttpResponseValidator {
-            handleResponseExceptionWithRequest { cause, _ ->
+            handleResponseExceptionWithRequest { cause, request ->
                 if (cause is ResponseException) {
                     val status = cause.response.status.value
                     val bodyText = runCatching { cause.response.bodyAsText() }.getOrNull().orEmpty()
                     val parsed = parseErrorBody(bodyText)
+                    val isLoginReq = request.url.encodedPath.endsWith("/api/login")
                     val msg = parsed?.first?.takeIf { it.isNotBlank() }
                         ?: when (status) {
-                            401 -> "登录已过期，请重新登录。"
-                            403 -> "没有权限访问该资源。"
+                            401 -> if (isLoginReq) "账号或密码错误，请重新输入。" else "登录状态已失效，请重新登录。"
+                            403 -> "请求验证已失效或无访问权限。"
                             404 -> "请求的资源不存在或已结束。"
                             else -> "请求失败（HTTP $status）"
                         }
@@ -111,10 +112,16 @@ class ZhixuKtorClient(
         if (!trimmed.startsWith("{")) return null
         return runCatching {
             val obj = json.parseToJsonElement(trimmed) as? JsonObject ?: return null
-            val msg = obj["error"]?.jsonPrimitive?.contentOrNull
+            val detailEl = obj["detail"]
+            val detailObj = detailEl as? JsonObject
+            val msg = detailObj?.get("message")?.jsonPrimitive?.contentOrNull
+                ?: detailObj?.get("error")?.jsonPrimitive?.contentOrNull
+                ?: (detailEl as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull
+                ?: obj["error"]?.jsonPrimitive?.contentOrNull
                 ?: obj["message"]?.jsonPrimitive?.contentOrNull
                 ?: ""
             val code = obj["code"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                ?: detailObj?.get("code")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
             msg to code
         }.getOrNull()
     }
