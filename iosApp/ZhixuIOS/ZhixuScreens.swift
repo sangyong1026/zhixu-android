@@ -3634,7 +3634,7 @@ struct PDFKitRepresentable: UIViewRepresentable {
     let filePath: String
     @Binding var currentPage: Int
     @Binding var pageCount: Int
-    var targetPage: Int = 1
+    var targetPage: Int? = nil
     var jumpNonce: Int = 0
     var isHorizontalPaging: Bool = false
     var onUserPageChanged: ((Int, Int) -> Void)? = nil
@@ -3669,12 +3669,13 @@ struct PDFKitRepresentable: UIViewRepresentable {
         context.coordinator.pdfView = uiView
         context.coordinator.applyPagingModeIfNeeded(in: uiView, isHorizontal: isHorizontalPaging)
         let reloaded = context.coordinator.loadDocumentIfNeeded(in: uiView, filePath: filePath, initialPage: targetPage)
-        if !reloaded {
+        if !reloaded, let syncPage = targetPage {
             let nonceChanged = context.coordinator.lastJumpNonce != jumpNonce
-            let targetChanged = context.coordinator.lastSyncedTargetPage != targetPage
+            let targetChanged = context.coordinator.lastRequestedTargetPage != syncPage
             if nonceChanged || targetChanged {
                 context.coordinator.lastJumpNonce = jumpNonce
-                context.coordinator.jumpToPage(in: uiView, page1Based: targetPage, forceScroll: nonceChanged)
+                context.coordinator.lastRequestedTargetPage = syncPage
+                context.coordinator.jumpToPage(in: uiView, page1Based: syncPage, forceScroll: nonceChanged)
             }
         }
     }
@@ -3684,7 +3685,7 @@ struct PDFKitRepresentable: UIViewRepresentable {
         weak var pdfView: ZhixuSyncPDFView?
         var loadedPath: String = ""
         var lastJumpNonce: Int = -1
-        var lastSyncedTargetPage: Int = -1
+        var lastRequestedTargetPage: Int? = nil
         var pendingInitialPage: Int? = nil
         var programmaticSuppressUntil: TimeInterval = 0
         var lastIsHorizontal: Bool? = nil
@@ -3711,24 +3712,28 @@ struct PDFKitRepresentable: UIViewRepresentable {
         }
 
         @discardableResult
-        func loadDocumentIfNeeded(in pdfView: ZhixuSyncPDFView, filePath: String, initialPage: Int) -> Bool {
+        func loadDocumentIfNeeded(in pdfView: ZhixuSyncPDFView, filePath: String, initialPage: Int?) -> Bool {
             guard loadedPath != filePath || pdfView.document == nil else { return false }
             loadedPath = filePath
             guard let doc = PDFDocument(url: URL(fileURLWithPath: filePath)) else { return false }
             suppressProgrammatic(for: 0.6)
             pdfView.document = doc
-            let clamped = max(1, min(initialPage, max(doc.pageCount, 1)))
-            lastSyncedTargetPage = clamped
-            pendingInitialPage = clamped
+            lastRequestedTargetPage = initialPage
+            let initialClamped = initialPage.map { max(1, min($0, max(doc.pageCount, 1))) } ?? 1
+            if let requested = initialPage, requested > 1 {
+                pendingInitialPage = initialClamped
+                if pdfView.bounds.width > 1 && pdfView.bounds.height > 1 {
+                    DispatchQueue.main.async { [weak self, weak pdfView] in
+                        guard let self, let pdfView else { return }
+                        self.performPendingInitialJump(in: pdfView)
+                    }
+                }
+            } else {
+                pendingInitialPage = nil
+            }
             DispatchQueue.main.async {
                 self.parent.pageCount = doc.pageCount
-                self.parent.currentPage = clamped
-            }
-            if pdfView.bounds.width > 1 && pdfView.bounds.height > 1 {
-                DispatchQueue.main.async { [weak self, weak pdfView] in
-                    guard let self, let pdfView else { return }
-                    self.performPendingInitialJump(in: pdfView)
-                }
+                self.parent.currentPage = initialClamped
             }
             return true
         }
@@ -3750,7 +3755,7 @@ struct PDFKitRepresentable: UIViewRepresentable {
         func jumpToPage(in pdfView: ZhixuSyncPDFView, page1Based: Int, forceScroll: Bool) {
             guard let doc = pdfView.document, doc.pageCount > 0 else { return }
             let clamped = max(1, min(page1Based, doc.pageCount))
-            lastSyncedTargetPage = clamped
+            lastRequestedTargetPage = page1Based
             if pdfView.bounds.width <= 1 || pdfView.bounds.height <= 1 {
                 pendingInitialPage = clamped
                 return
@@ -3776,7 +3781,6 @@ struct PDFKitRepresentable: UIViewRepresentable {
                 self.parent.currentPage = idx
                 self.parent.pageCount = total
                 if isUserDriven {
-                    self.lastSyncedTargetPage = idx
                     self.parent.onUserPageChanged?(idx, total)
                 }
             }
