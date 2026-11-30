@@ -13,6 +13,14 @@ struct ContentView: View {
     @State private var selectedTab: RootTab = .home
     @State private var activeSpeaker: SpeakerRoute? = nil
 
+    private var resolvedColorScheme: ColorScheme? {
+        switch store.appSettings.themeMode {
+        case .light: return .light
+        case .dark: return .dark
+        default: return nil
+        }
+    }
+
     var body: some View {
         Group {
             switch store.authState {
@@ -31,7 +39,7 @@ struct ContentView: View {
             }
         }
         .tint(Color.zhixuCinnabar)
-        .preferredColorScheme(store.darkTheme ? .dark : .light)
+        .preferredColorScheme(resolvedColorScheme)
         .onChange(of: selectedTab) { _, next in
             let isAgentVisible = (next == .agent && activeSpeaker == nil)
             store.bridge.agentCoordinator.setAgentScreenVisible(visible: isAgentVisible)

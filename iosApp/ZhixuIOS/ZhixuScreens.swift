@@ -2,6 +2,7 @@ import PDFKit
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
+import UserNotifications
 import WebKit
 import ZhixuShared
 
@@ -228,10 +229,10 @@ struct ZhixuHomeView: View {
                 ZhixuPdfReaderView(store: store, route: route)
             }
             .sheet(isPresented: $showAccountSheet) {
-                ZhixuAccountSheetView(store: store, mode: .account)
+                ZhixuAccountSheetView(store: store)
             }
             .sheet(isPresented: $showSettingsSheet) {
-                ZhixuAccountSheetView(store: store, mode: .settings)
+                ZhixuSettingsSheetView(store: store)
             }
         }
     }
@@ -2834,50 +2835,32 @@ struct ZhixuAgentAttachmentSheet: View {
     }
 }
 
-// MARK: - Account & Settings Sheet (opened from Home header)
-
-enum ZhixuAccountSheetMode {
-    case account
-    case settings
-}
+// MARK: - Account Sheet & Full Native Settings / Storage Screens
 
 struct ZhixuAccountSheetView: View {
     @ObservedObject var store: ZhixuStore
-    let mode: ZhixuAccountSheetMode
     @Environment(\.dismiss) private var dismiss
     @State private var showLogoutConfirm = false
 
     var body: some View {
         NavigationStack {
             List {
-                if mode == .account {
-                    Section {
-                        HStack(spacing: 14) {
-                            ZhixuBrandBadge(width: 42)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(store.accountState.username.isEmpty ? "已登录账号" : store.accountState.username)
-                                    .font(.zhixuSerif(19, weight: .bold))
-                                    .foregroundStyle(Color.zhixuInkPrimary)
-                                Text(store.accountState.serverOrigin.isEmpty ? "https://zhixu.sangyong.site" : store.accountState.serverOrigin)
-                                    .font(.system(size: 12.5))
-                                    .foregroundStyle(Color.zhixuInkMuted)
-                            }
+                Section {
+                    HStack(spacing: 14) {
+                        ZhixuBrandBadge(width: 42)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(store.accountState.username.isEmpty ? "已登录账号" : store.accountState.username)
+                                .font(.zhixuSerif(19, weight: .bold))
+                                .foregroundStyle(Color.zhixuInkPrimary)
+                            Text(store.accountState.serverOrigin.isEmpty ? "https://zhixu.sangyong.site" : store.accountState.serverOrigin)
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(Color.zhixuInkMuted)
                         }
-                        .padding(.vertical, 4)
                     }
+                    .padding(.vertical, 4)
                 }
 
-                Section("外观与阅读") {
-                    Toggle(isOn: Binding(
-                        get: { store.darkTheme },
-                        set: { store.setDarkTheme($0) }
-                    )) {
-                        Label("深色宣纸主题", systemImage: "moon.stars")
-                    }
-                    .tint(Color.zhixuCinnabar)
-                }
-
-                Section("架构与账号信息") {
+                Section("账号详情") {
                     if !store.accountState.username.isEmpty {
                         LabeledContent("当前账号", value: store.accountState.username)
                     }
@@ -2885,8 +2868,14 @@ struct ZhixuAccountSheetView: View {
                         LabeledContent("账号角色", value: store.accountState.role)
                     }
                     LabeledContent("服务器", value: store.accountState.serverOrigin.isEmpty ? "https://zhixu.sangyong.site" : store.accountState.serverOrigin)
-                    LabeledContent("客户端内核", value: "KMP + Compose A2UI")
-                    LabeledContent("界面材质", value: "iOS 27 Liquid Glass")
+                }
+
+                Section {
+                    NavigationLink {
+                        ZhixuSettingsFormContent(store: store, isPushedFromAccount: true)
+                    } label: {
+                        Label("应用设置与缓存管理", systemImage: "gearshape")
+                    }
                 }
 
                 Section {
@@ -2902,12 +2891,13 @@ struct ZhixuAccountSheetView: View {
                     }
                 }
             }
+            .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
             .background(Color.zhixuPaperBg.ignoresSafeArea())
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .principal) {
-                    Text(mode == .settings ? "应用设置" : "我的账号")
+                    Text("我的账号")
                         .font(.zhixuSerif(17, weight: .bold))
                         .foregroundStyle(Color.zhixuInkPrimary)
                 }
@@ -2923,6 +2913,626 @@ struct ZhixuAccountSheetView: View {
                     store.logout()
                 }
                 Button("取消", role: .cancel) {}
+            }
+        }
+    }
+}
+
+struct ZhixuSettingsSheetView: View {
+    @ObservedObject var store: ZhixuStore
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ZhixuSettingsFormContent(store: store, isPushedFromAccount: false)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("完成") { dismiss() }
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(Color.zhixuCinnabar)
+                    }
+                }
+        }
+    }
+}
+
+private struct ZhixuSettingsFormContent: View {
+    @ObservedObject var store: ZhixuStore
+    let isPushedFromAccount: Bool
+
+    @State private var storageStats: IosStorageStats? = nil
+    @State private var dismissedCount: Int = 0
+    @State private var notificationAuthStatus: UNAuthorizationStatus = .notDetermined
+    @State private var feedbackNotice: String? = nil
+
+    private var settings: AppSettings { store.appSettings }
+
+    private var appVersionText: String {
+        let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
+        return "v\(ver) (构建号 \(build))"
+    }
+
+    private func highlightColorLabel(_ key: String) -> String {
+        switch key {
+        case "blue": return "浅蓝"
+        case "rose": return "浅粉"
+        default: return "浅黄"
+        }
+    }
+
+    var body: some View {
+        List {
+            if let feedbackNotice, !feedbackNotice.isEmpty {
+                Section {
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(Color.zhixuLiveGreen)
+                        Text(feedbackNotice)
+                            .font(.system(size: 13))
+                            .foregroundStyle(Color.zhixuInkPrimary)
+                        Spacer()
+                        Button("关闭") { self.feedbackNotice = nil }
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                }
+            }
+
+            // 1. 外观与主题
+            Section {
+                Picker("主题模式", selection: Binding(
+                    get: { settings.themeMode },
+                    set: { store.bridge.setThemeMode(mode: $0) }
+                )) {
+                    Text("跟随系统").tag(AppThemeMode.system)
+                    Text("浅色").tag(AppThemeMode.light)
+                    Text("深色").tag(AppThemeMode.dark)
+                }
+                .pickerStyle(.segmented)
+            } header: {
+                Text("外观与主题")
+            } footer: {
+                Text("切换即时生效，深色模式采用低眩光暖墨宣纸色板。")
+            }
+
+            // 2. PDF 阅读
+            Section {
+                Picker(selection: Binding(
+                    get: { settings.pdfPagingMode },
+                    set: { store.bridge.setPdfPagingMode(mode: $0) }
+                )) {
+                    Text("左右翻页").tag(PdfPagingMode.horizontal)
+                    Text("上下连贯").tag(PdfPagingMode.verticalContinuous)
+                } label: {
+                    Label("PDF 翻页方式", systemImage: "book.pages")
+                }
+
+                Picker(selection: Binding(
+                    get: { settings.pdfColorFilterMode },
+                    set: { store.bridge.setPdfColorFilterMode(mode: $0) }
+                )) {
+                    Text("原色").tag(PdfColorFilterMode.original)
+                    Text("暖黄护眼").tag(PdfColorFilterMode.sepia)
+                    Text("夜间反色").tag(PdfColorFilterMode.night)
+                    Text("随主题").tag(PdfColorFilterMode.followTheme)
+                } label: {
+                    Label("PDF 护眼滤镜", systemImage: "eye")
+                }
+
+                Picker(selection: Binding(
+                    get: { settings.defaultHighlightColor },
+                    set: { store.bridge.setDefaultHighlightColor(color: $0) }
+                )) {
+                    Text("浅黄").tag("yellow")
+                    Text("浅蓝").tag("blue")
+                    Text("浅粉").tag("rose")
+                } label: {
+                    Label("默认高亮颜色", systemImage: "highlighter")
+                }
+            } header: {
+                Text("PDF 阅读")
+            } footer: {
+                Text("\(settings.pdfPagingMode.description)；\(settings.pdfColorFilterMode.description)（默认高亮：\(highlightColorLabel(settings.defaultHighlightColor))）。")
+            }
+
+            // 3. 演讲讲稿与屏幕
+            Section("演讲讲稿与屏幕") {
+                Toggle(isOn: Binding(
+                    get: { settings.keepScreenOn },
+                    set: { store.bridge.setKeepScreenOn(enabled: $0) }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("阅读与讲稿时保持屏幕常亮")
+                        Text("站在台上或连续读论文时不自动息屏")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.zhixuInkMuted)
+                    }
+                }
+                .tint(Color.zhixuCinnabar)
+
+                Toggle(isOn: Binding(
+                    get: { settings.speakerAutoCollapse },
+                    set: { store.bridge.setSpeakerAutoCollapse(enabled: $0) }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("讲稿上滑自动收起辅助栏")
+                        Text("滚动时扩大讲稿正文视野")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.zhixuInkMuted)
+                    }
+                }
+                .tint(Color.zhixuCinnabar)
+
+                Stepper(
+                    value: Binding(
+                        get: { Int(settings.builtinFontSp.rounded()) },
+                        set: { next in
+                            let delta = Float(next) - settings.builtinFontSp
+                            if abs(delta) >= 0.5 {
+                                store.bridge.adjustBuiltinFont(deltaSp: delta)
+                            }
+                        }
+                    ),
+                    in: 15...26
+                ) {
+                    HStack {
+                        Text("内置讲稿默认字号")
+                        Spacer()
+                        Text("\(Int(settings.builtinFontSp.rounded())) pt")
+                            .font(.system(size: 13.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(Color.zhixuCinnabar)
+                    }
+                }
+
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("「未关联页码」提示")
+                        Text(dismissedCount > 0 ? "已有 \(dismissedCount) 份讲稿关闭该提示" : "当前未关闭任何讲稿提示")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.zhixuInkMuted)
+                    }
+                    Spacer()
+                    Button("恢复显示") {
+                        store.bridge.clearDismissedUnmappedNoticesAsync {
+                            Task { @MainActor in
+                                dismissedCount = 0
+                                feedbackNotice = "已恢复所有讲稿的「未关联页码」提示"
+                            }
+                        }
+                    }
+                    .font(.system(size: 13, weight: .semibold))
+                    .disabled(dismissedCount == 0)
+                }
+            }
+
+            // 4. 通知与提醒
+            Section {
+                if notificationAuthStatus == .denied {
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("系统通知权限未开启")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(Color.zhixuPausedAmber)
+                            Text("开启后可接收 AI 完成与演示提醒")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Color.zhixuInkMuted)
+                        }
+                        Spacer()
+                        Button("去设置") { openSystemSettings() }
+                            .font(.system(size: 12.5, weight: .semibold))
+                    }
+                } else if notificationAuthStatus == .notDetermined {
+                    HStack(spacing: 10) {
+                        Text("尚未授权系统通知")
+                            .font(.system(size: 13.5))
+                            .foregroundStyle(Color.zhixuInkPrimary)
+                        Spacer()
+                        Button("开启通知") { requestNotificationPermission() }
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Color.zhixuCinnabar)
+                    }
+                }
+
+                Toggle(isOn: Binding(
+                    get: { settings.notifyAgentResult },
+                    set: { store.bridge.setNotifyAgentResult(enabled: $0) }
+                )) {
+                    Text("AI 助手任务完成提醒")
+                }
+                .tint(Color.zhixuCinnabar)
+
+                Toggle(isOn: Binding(
+                    get: { settings.notifySpeakerLive },
+                    set: { store.bridge.setNotifySpeakerLive(enabled: $0) }
+                )) {
+                    Text("电脑开始放映讲稿提醒")
+                }
+                .tint(Color.zhixuCinnabar)
+
+                Button {
+                    sendTestNotification()
+                } label: {
+                    Label("发送测试通知", systemImage: "bell.badge")
+                }
+
+                Button {
+                    openSystemSettings()
+                } label: {
+                    Label("系统通知设置", systemImage: "gear")
+                        .foregroundStyle(Color.zhixuInkPrimary)
+                }
+            } header: {
+                Text("通知与提醒")
+            }
+
+            // 5. 存储与缓存
+            Section("存储与缓存") {
+                NavigationLink {
+                    ZhixuStorageManagementView(store: store)
+                } label: {
+                    HStack {
+                        Label("存储与缓存管理", systemImage: "internaldrive")
+                        Spacer()
+                        Text(store.bridge.formatFileBytes(bytes: storageStats?.totalBytes ?? 0))
+                            .font(.system(size: 13, design: .monospaced))
+                            .foregroundStyle(Color.zhixuInkMuted)
+                    }
+                }
+            }
+
+            // 6. 账号与关于
+            Section("账号与关于") {
+                if !isPushedFromAccount {
+                    NavigationLink {
+                        ZhixuAccountInlineDetailView(store: store)
+                    } label: {
+                        HStack {
+                            Label("账号管理", systemImage: "person.crop.circle")
+                            Spacer()
+                            Text(store.accountState.username.isEmpty ? "当前账号" : store.accountState.username)
+                                .font(.system(size: 13))
+                                .foregroundStyle(Color.zhixuInkMuted)
+                        }
+                    }
+                }
+                LabeledContent("知序 iOS", value: appVersionText)
+                LabeledContent("当前服务器", value: store.accountState.serverOrigin.isEmpty ? "https://zhixu.sangyong.site" : store.accountState.serverOrigin)
+                LabeledContent("客户端内核", value: "KMP + Compose A2UI")
+                LabeledContent("界面材质", value: "iOS 27 Liquid Glass")
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(Color.zhixuPaperBg.ignoresSafeArea())
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Text("应用设置")
+                    .font(.zhixuSerif(17, weight: .bold))
+                    .foregroundStyle(Color.zhixuInkPrimary)
+            }
+        }
+        .onAppear {
+            refreshMeta()
+        }
+    }
+
+    private func refreshMeta() {
+        store.bridge.loadStorageStatsAsync { stats in
+            Task { @MainActor in self.storageStats = stats }
+        }
+        store.bridge.loadDismissedUnmappedCountAsync { cnt in
+            Task { @MainActor in self.dismissedCount = Int(cnt) }
+        }
+        UNUserNotificationCenter.current().getNotificationSettings { n in
+            Task { @MainActor in self.notificationAuthStatus = n.authorizationStatus }
+        }
+    }
+
+    private func requestNotificationPermission() {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
+            UNUserNotificationCenter.current().getNotificationSettings { n in
+                Task { @MainActor in
+                    self.notificationAuthStatus = n.authorizationStatus
+                    self.feedbackNotice = granted ? "已开启系统通知权限" : "未获得系统通知权限，可前往系统设置开启"
+                }
+            }
+        }
+    }
+
+    private func sendTestNotification() {
+        let center = UNUserNotificationCenter.current()
+        center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
+            guard granted else {
+                Task { @MainActor in
+                    self.notificationAuthStatus = .denied
+                    self.feedbackNotice = "通知权限未开启，请点「系统通知设置」开启权限"
+                }
+                return
+            }
+            let content = UNMutableNotificationContent()
+            content.title = "知序 · 测试通知"
+            content.body = "通知通道正常，AI 助手任务完成与演示提醒将及时送达。"
+            content.sound = .default
+            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1.0, repeats: false)
+            let req = UNNotificationRequest(identifier: "zhixu_test_\(Int(Date().timeIntervalSince1970))", content: content, trigger: trigger)
+            center.add(req) { err in
+                Task { @MainActor in
+                    self.notificationAuthStatus = .authorized
+                    self.feedbackNotice = err == nil ? "测试通知已发出，请留意顶部横幅" : "发送失败：\(err!.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    private func openSystemSettings() {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        UIApplication.shared.open(url)
+    }
+}
+
+private struct ZhixuAccountInlineDetailView: View {
+    @ObservedObject var store: ZhixuStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var showLogoutConfirm = false
+
+    var body: some View {
+        List {
+            Section {
+                HStack(spacing: 14) {
+                    ZhixuBrandBadge(width: 40)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(store.accountState.username.isEmpty ? "已登录账号" : store.accountState.username)
+                            .font(.zhixuSerif(18, weight: .bold))
+                            .foregroundStyle(Color.zhixuInkPrimary)
+                        Text(store.accountState.serverOrigin.isEmpty ? "https://zhixu.sangyong.site" : store.accountState.serverOrigin)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(Color.zhixuInkMuted)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+
+            Section("账号详情") {
+                if !store.accountState.username.isEmpty {
+                    LabeledContent("当前账号", value: store.accountState.username)
+                }
+                if !store.accountState.role.isEmpty {
+                    LabeledContent("账号角色", value: store.accountState.role)
+                }
+                LabeledContent("服务器", value: store.accountState.serverOrigin.isEmpty ? "https://zhixu.sangyong.site" : store.accountState.serverOrigin)
+            }
+
+            Section {
+                Button(role: .destructive) {
+                    showLogoutConfirm = true
+                } label: {
+                    HStack {
+                        Spacer()
+                        Label("退出登录", systemImage: "rectangle.portrait.and.arrow.right")
+                            .font(.system(size: 15, weight: .semibold))
+                        Spacer()
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(Color.zhixuPaperBg.ignoresSafeArea())
+        .navigationTitle("我的账号")
+        .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog("确认退出当前账号？", isPresented: $showLogoutConfirm, titleVisibility: .visible) {
+            Button("退出登录", role: .destructive) {
+                dismiss()
+                store.logout()
+            }
+            Button("取消", role: .cancel) {}
+        }
+    }
+}
+
+struct ZhixuStorageManagementView: View {
+    @ObservedObject var store: ZhixuStore
+
+    @State private var stats: IosStorageStats? = nil
+    @State private var isLoading = true
+    @State private var isDeleting = false
+    @State private var confirmClearGroup: String? = nil
+    @State private var feedbackMsg: String? = nil
+
+    private func groupTitle(_ group: String) -> String {
+        switch group {
+        case "offline": return "离线论文"
+        case "speaker": return "讲稿与演示缓存"
+        case "other": return "封面与临时缓存"
+        default: return "全部本地缓存"
+        }
+    }
+
+    var body: some View {
+        List {
+            if let feedbackMsg, !feedbackMsg.isEmpty {
+                Section {
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(Color.zhixuLiveGreen)
+                        Text(feedbackMsg)
+                            .font(.system(size: 13))
+                            .foregroundStyle(Color.zhixuInkPrimary)
+                    }
+                }
+            }
+
+            if isLoading && stats == nil {
+                Section {
+                    HStack {
+                        Spacer()
+                        ProgressView().tint(Color.zhixuCinnabar)
+                        Spacer()
+                    }
+                    .padding(.vertical, 20)
+                }
+            } else if let stats {
+                Section("空间占用概览") {
+                    LabeledContent("本机总占用") {
+                        Text(store.bridge.formatFileBytes(bytes: stats.totalBytes))
+                            .font(.system(size: 15, weight: .bold, design: .monospaced))
+                            .foregroundStyle(Color.zhixuCinnabar)
+                    }
+
+                    storageGroupRow(
+                        title: "离线论文",
+                        count: Int(stats.offlineCount),
+                        bytes: stats.offlineBytes,
+                        group: "offline"
+                    )
+                    storageGroupRow(
+                        title: "讲稿与演示缓存",
+                        count: Int(stats.speakerCount),
+                        bytes: stats.speakerBytes,
+                        group: "speaker"
+                    )
+                    storageGroupRow(
+                        title: "封面与临时缓存",
+                        count: Int(stats.otherCount),
+                        bytes: stats.otherBytes,
+                        group: "other"
+                    )
+
+                    if stats.totalBytes > 0 {
+                        Button(role: .destructive) {
+                            confirmClearGroup = "all"
+                        } label: {
+                            HStack {
+                                Spacer()
+                                Text("清空全部本地缓存")
+                                    .font(.system(size: 14.5, weight: .semibold))
+                                Spacer()
+                            }
+                        }
+                        .disabled(isDeleting)
+                    }
+                }
+
+                Section {
+                    if stats.files.isEmpty {
+                        Text("本机暂无缓存文件")
+                            .font(.system(size: 13))
+                            .foregroundStyle(Color.zhixuInkMuted)
+                    } else {
+                        ForEach(stats.files, id: \.path) { file in
+                            HStack(spacing: 10) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(file.name)
+                                        .font(.system(size: 14, weight: .medium))
+                                        .foregroundStyle(Color.zhixuInkPrimary)
+                                        .lineLimit(1)
+                                    Text(file.categoryLabel)
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(Color.zhixuInkMuted)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                Text(store.bridge.formatFileBytes(bytes: file.sizeBytes))
+                                    .font(.system(size: 12.5, design: .monospaced))
+                                    .foregroundStyle(Color.zhixuInkMuted)
+                            }
+                            .swipeActions(edge: .trailing) {
+                                Button(role: .destructive) {
+                                    deletePaths([file.path], sizeBytes: file.sizeBytes)
+                                } label: {
+                                    Label("删除", systemImage: "trash")
+                                }
+                            }
+                        }
+                    }
+                } header: {
+                    Text("已缓存文件（\(stats.files.count) 项 · 左滑单项清理）")
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(Color.zhixuPaperBg.ignoresSafeArea())
+        .navigationTitle("存储与缓存管理")
+        .navigationBarTitleDisplayMode(.inline)
+        .refreshable {
+            loadStats()
+        }
+        .onAppear {
+            loadStats()
+        }
+        .confirmationDialog(
+            "确认清理「\(groupTitle(confirmClearGroup ?? ""))」？",
+            isPresented: Binding(
+                get: { confirmClearGroup != nil },
+                set: { if !$0 { confirmClearGroup = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let g = confirmClearGroup {
+                Button("确认清理", role: .destructive) {
+                    clearGroup(g)
+                    confirmClearGroup = nil
+                }
+            }
+            Button("取消", role: .cancel) { confirmClearGroup = nil }
+        } message: {
+            Text("仅清理本机离线缓存文件，云端资料库和账号数据不受影响。")
+        }
+    }
+
+    private func storageGroupRow(title: String, count: Int, bytes: Int64, group: String) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 14.5, weight: .medium))
+                    .foregroundStyle(Color.zhixuInkPrimary)
+                Text("\(count) 个文件 · \(store.bridge.formatFileBytes(bytes: bytes))")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.zhixuInkMuted)
+            }
+            Spacer()
+            if count > 0 {
+                Button("清理") {
+                    confirmClearGroup = group
+                }
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(Color.zhixuCinnabar)
+                .disabled(isDeleting)
+            }
+        }
+    }
+
+    private func loadStats() {
+        isLoading = stats == nil
+        store.bridge.loadStorageStatsAsync { next in
+            Task { @MainActor in
+                self.stats = next
+                self.isLoading = false
+            }
+        }
+    }
+
+    private func deletePaths(_ paths: [String], sizeBytes: Int64) {
+        guard !paths.isEmpty, !isDeleting else { return }
+        isDeleting = true
+        store.bridge.deleteCachedPathsAsync(paths: paths) { next in
+            Task { @MainActor in
+                self.stats = next
+                self.isDeleting = false
+                self.feedbackMsg = "已清理 1 项缓存，释放 \(store.bridge.formatFileBytes(bytes: sizeBytes))"
+            }
+        }
+    }
+
+    private func clearGroup(_ group: String) {
+        guard !isDeleting else { return }
+        isDeleting = true
+        store.bridge.clearCacheGroupAsync(group: group) { next in
+            Task { @MainActor in
+                self.stats = next
+                self.isDeleting = false
+                self.feedbackMsg = "已清理「\(groupTitle(group))」"
             }
         }
     }
@@ -3027,6 +3637,7 @@ struct PDFKitRepresentable: UIViewRepresentable {
     @Binding var pageCount: Int
     var targetPage: Int = 1
     var jumpNonce: Int = 0
+    var isHorizontalPaging: Bool = false
     var onUserPageChanged: ((Int, Int) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
@@ -3036,8 +3647,7 @@ struct PDFKitRepresentable: UIViewRepresentable {
     func makeUIView(context: Context) -> ZhixuSyncPDFView {
         let view = ZhixuSyncPDFView()
         view.autoScales = true
-        view.displayMode = .singlePageContinuous
-        view.displayDirection = .vertical
+        context.coordinator.applyPagingModeIfNeeded(in: view, isHorizontal: isHorizontalPaging)
         view.backgroundColor = UIColor.systemBackground
         context.coordinator.pdfView = view
         view.onReadyForInitialJump = { [weak coordinator = context.coordinator, weak view] in
@@ -3058,6 +3668,7 @@ struct PDFKitRepresentable: UIViewRepresentable {
     func updateUIView(_ uiView: ZhixuSyncPDFView, context: Context) {
         context.coordinator.parent = self
         context.coordinator.pdfView = uiView
+        context.coordinator.applyPagingModeIfNeeded(in: uiView, isHorizontal: isHorizontalPaging)
         let reloaded = context.coordinator.loadDocumentIfNeeded(in: uiView, filePath: filePath, initialPage: targetPage)
         if !reloaded {
             let nonceChanged = context.coordinator.lastJumpNonce != jumpNonce
@@ -3077,9 +3688,19 @@ struct PDFKitRepresentable: UIViewRepresentable {
         var lastSyncedTargetPage: Int = -1
         var pendingInitialPage: Int? = nil
         var programmaticSuppressUntil: TimeInterval = 0
+        var lastIsHorizontal: Bool? = nil
 
         init(_ parent: PDFKitRepresentable) {
             self.parent = parent
+        }
+
+        func applyPagingModeIfNeeded(in pdfView: ZhixuSyncPDFView, isHorizontal: Bool) {
+            guard lastIsHorizontal != isHorizontal else { return }
+            lastIsHorizontal = isHorizontal
+            pdfView.displayMode = isHorizontal ? .singlePage : .singlePageContinuous
+            pdfView.displayDirection = isHorizontal ? .horizontal : .vertical
+            pdfView.usePageViewController(isHorizontal, withViewOptions: nil)
+            pdfView.autoScales = true
         }
 
         private var isProgrammaticJumpActive: Bool {
@@ -3167,12 +3788,25 @@ struct PDFKitRepresentable: UIViewRepresentable {
 struct ZhixuPdfReaderView: View {
     @ObservedObject var store: ZhixuStore
     let route: PaperRoute
+    @Environment(\.colorScheme) private var colorScheme
 
     @State private var localPath: String? = nil
     @State private var errorMsg: String? = nil
     @State private var currentPage: Int = 1
     @State private var pageCount: Int = 0
     @State private var shareItem: ZhixuShareItem? = nil
+
+    private var useNightInvert: Bool {
+        switch store.appSettings.pdfColorFilterMode {
+        case .night: return true
+        case .followTheme: return colorScheme == .dark
+        default: return false
+        }
+    }
+
+    private var useSepiaTint: Bool {
+        store.appSettings.pdfColorFilterMode == .sepia
+    }
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -3190,8 +3824,24 @@ struct ZhixuPdfReaderView: View {
                 }
                 .padding(24)
             } else if let localPath {
-                PDFKitRepresentable(filePath: localPath, currentPage: $currentPage, pageCount: $pageCount)
+                ZStack {
+                    PDFKitRepresentable(
+                        filePath: localPath,
+                        currentPage: $currentPage,
+                        pageCount: $pageCount,
+                        isHorizontalPaging: store.appSettings.pdfPagingMode == .horizontal
+                    )
+                    .colorInvert(enabled: useNightInvert)
                     .ignoresSafeArea(.container, edges: .bottom)
+
+                    if useSepiaTint {
+                        Color(hex: 0xF3E6C8)
+                            .opacity(0.28)
+                            .blendMode(.multiply)
+                            .ignoresSafeArea()
+                            .allowsHitTesting(false)
+                    }
+                }
 
                 if pageCount > 0 {
                     Text("\(currentPage) / \(pageCount)")
@@ -3231,7 +3881,11 @@ struct ZhixuPdfReaderView: View {
         .sheet(item: $shareItem) { item in
             ZhixuActivityShareSheet(items: item.items)
         }
+        .onChange(of: store.appSettings.keepScreenOn) { _, next in
+            UIApplication.shared.isIdleTimerDisabled = next
+        }
         .onAppear {
+            UIApplication.shared.isIdleTimerDisabled = store.appSettings.keepScreenOn
             guard localPath == nil else { return }
             store.bridge.ensurePaperReadablePathAsync(
                 paperId: route.paperId,
@@ -3243,6 +3897,20 @@ struct ZhixuPdfReaderView: View {
                     Task { @MainActor in self.errorMsg = err }
                 }
             )
+        }
+        .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
+        }
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func colorInvert(enabled: Bool) -> some View {
+        if enabled {
+            self.colorInvert().brightness(-0.04)
+        } else {
+            self
         }
     }
 }
@@ -3711,7 +4379,7 @@ struct ZhixuSpeakerView: View {
             }
         }
         .onAppear {
-            UIApplication.shared.isIdleTimerDisabled = true
+            UIApplication.shared.isIdleTimerDisabled = bridge.currentAppSettings().keepScreenOn
             let sb = bridge.createSpeakerSessionBridge(sid: route.sid)
             sessionBridge = sb
             stateStream = sb.observeState { next in

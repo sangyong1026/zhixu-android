@@ -72,6 +72,9 @@ import site.sangyong.zhixu.data.network.ZhixuHttpException
 import site.sangyong.zhixu.data.network.ZhixuKtorClient
 import site.sangyong.zhixu.data.prefs.AppSettings
 import site.sangyong.zhixu.data.prefs.AppThemeMode
+import site.sangyong.zhixu.data.prefs.PdfColorFilterMode
+import site.sangyong.zhixu.data.prefs.PdfPagingMode
+import site.sangyong.zhixu.data.prefs.normalizeHighlightColor
 import site.sangyong.zhixu.data.repository.CancellableStream
 import site.sangyong.zhixu.data.repository.ParsedApiError
 import site.sangyong.zhixu.data.repository.ZHIXU_DEFAULT_BASE_URL
@@ -202,29 +205,94 @@ class ZhixuIosGateway : ZhixuGateway {
         cookiesStorage = cookieStorage
     )
 
+    private fun readBoolDefaultTrue(key: String): Boolean =
+        if (defaults.objectForKey(key) == null) true else defaults.boolForKey(key)
+
+    private fun loadInitialThemeMode(): AppThemeMode {
+        val raw = defaults.stringForKey(KEY_THEME_MODE)
+        if (!raw.isNullOrBlank()) return AppThemeMode.fromKey(raw)
+        if (defaults.objectForKey(KEY_DARK_THEME) != null) {
+            return if (defaults.boolForKey(KEY_DARK_THEME)) AppThemeMode.DARK else AppThemeMode.LIGHT
+        }
+        return AppThemeMode.SYSTEM
+    }
+
+    private fun loadInitialFontSp(): Float =
+        defaults.doubleForKey(KEY_FONT_SP).toFloat().takeIf { it in 14f..28f } ?: 19f
+
+    private val _builtinFontSp = MutableStateFlow(loadInitialFontSp())
+    override val builtinFontSpFlow: Flow<Float> = _builtinFontSp.asStateFlow()
+
     private val _appSettings = MutableStateFlow(
         AppSettings(
-            themeMode = if (defaults.boolForKey(KEY_DARK_THEME)) AppThemeMode.DARK else AppThemeMode.LIGHT
+            themeMode = loadInitialThemeMode(),
+            pdfColorFilterMode = PdfColorFilterMode.fromKey(defaults.stringForKey(KEY_PDF_FILTER)),
+            pdfPagingMode = PdfPagingMode.fromKey(defaults.stringForKey(KEY_PDF_PAGING)),
+            defaultHighlightColor = normalizeHighlightColor(defaults.stringForKey(KEY_HIGHLIGHT_COLOR)),
+            keepScreenOn = readBoolDefaultTrue(KEY_KEEP_SCREEN_ON),
+            speakerAutoCollapse = readBoolDefaultTrue(KEY_SPEAKER_AUTO_COLLAPSE),
+            builtinFontSp = _builtinFontSp.value,
+            notifyAgentResult = readBoolDefaultTrue(KEY_NOTIFY_AGENT),
+            notifySpeakerLive = readBoolDefaultTrue(KEY_NOTIFY_SPEAKER)
         )
     )
-    override val appSettingsFlow: Flow<AppSettings> = _appSettings.asStateFlow()
+    val appSettingsStateFlow: StateFlow<AppSettings> = _appSettings.asStateFlow()
+    override val appSettingsFlow: Flow<AppSettings> = appSettingsStateFlow
 
-    val darkThemeFlow: StateFlow<Boolean> = MutableStateFlow(defaults.boolForKey(KEY_DARK_THEME)).also { flow ->
+    val darkThemeFlow: StateFlow<Boolean> = MutableStateFlow(_appSettings.value.themeMode == AppThemeMode.DARK).also { flow ->
         sseScope.launch {
             _appSettings.collect { s -> flow.value = (s.themeMode == AppThemeMode.DARK) }
         }
     }
 
-    private val _builtinFontSp = MutableStateFlow(
-        defaults.doubleForKey(KEY_FONT_SP).toFloat().takeIf { it in 14f..28f } ?: 19f
-    )
-    override val builtinFontSpFlow: Flow<Float> = _builtinFontSp.asStateFlow()
+    fun setThemeMode(mode: AppThemeMode) {
+        defaults.setObject(mode.key, forKey = KEY_THEME_MODE)
+        defaults.setBool(mode == AppThemeMode.DARK, forKey = KEY_DARK_THEME)
+        _appSettings.value = _appSettings.value.copy(themeMode = mode)
+    }
 
     fun setDarkTheme(enabled: Boolean) {
-        defaults.setBool(enabled, forKey = KEY_DARK_THEME)
-        _appSettings.value = _appSettings.value.copy(
-            themeMode = if (enabled) AppThemeMode.DARK else AppThemeMode.LIGHT
-        )
+        setThemeMode(if (enabled) AppThemeMode.DARK else AppThemeMode.LIGHT)
+    }
+
+    fun setPdfPagingMode(mode: PdfPagingMode) {
+        defaults.setObject(mode.key, forKey = KEY_PDF_PAGING)
+        _appSettings.value = _appSettings.value.copy(pdfPagingMode = mode)
+    }
+
+    fun setPdfColorFilterMode(mode: PdfColorFilterMode) {
+        defaults.setObject(mode.key, forKey = KEY_PDF_FILTER)
+        _appSettings.value = _appSettings.value.copy(pdfColorFilterMode = mode)
+    }
+
+    fun setDefaultHighlightColor(color: String) {
+        val norm = normalizeHighlightColor(color)
+        defaults.setObject(norm, forKey = KEY_HIGHLIGHT_COLOR)
+        _appSettings.value = _appSettings.value.copy(defaultHighlightColor = norm)
+    }
+
+    fun setKeepScreenOn(enabled: Boolean) {
+        defaults.setBool(enabled, forKey = KEY_KEEP_SCREEN_ON)
+        _appSettings.value = _appSettings.value.copy(keepScreenOn = enabled)
+    }
+
+    fun setSpeakerAutoCollapse(enabled: Boolean) {
+        defaults.setBool(enabled, forKey = KEY_SPEAKER_AUTO_COLLAPSE)
+        _appSettings.value = _appSettings.value.copy(speakerAutoCollapse = enabled)
+    }
+
+    fun setNotifyAgentResult(enabled: Boolean) {
+        defaults.setBool(enabled, forKey = KEY_NOTIFY_AGENT)
+        _appSettings.value = _appSettings.value.copy(notifyAgentResult = enabled)
+    }
+
+    fun setNotifySpeakerLive(enabled: Boolean) {
+        defaults.setBool(enabled, forKey = KEY_NOTIFY_SPEAKER)
+        _appSettings.value = _appSettings.value.copy(notifySpeakerLive = enabled)
+    }
+
+    fun clearDismissedUnmappedIds() {
+        defaults.removeObjectForKey(KEY_DISMISSED_UNMAPPED)
     }
 
     private fun cachesSubdir(name: String): String {
@@ -348,6 +416,7 @@ class ZhixuIosGateway : ZhixuGateway {
         val clamped = sp.coerceIn(14f, 28f)
         defaults.setDouble(clamped.toDouble(), forKey = KEY_FONT_SP)
         _builtinFontSp.value = clamped
+        _appSettings.value = _appSettings.value.copy(builtinFontSp = clamped)
     }
 
     override suspend fun ensureSpeakerPdfCachedPath(source: SpeakerSource, revision: Int): String {
@@ -779,12 +848,118 @@ class ZhixuIosGateway : ZhixuGateway {
     override fun parseApiError(t: Throwable): ParsedApiError = client.parseApiError(t)
     override fun httpStatusCode(t: Throwable): Int? = (t as? ZhixuHttpException)?.statusCode
 
+    fun collectStorageStats(paperTitleMap: Map<String, String>): IosStorageStats {
+        val fm = NSFileManager.defaultManager
+        val files = mutableListOf<IosCachedFileItem>()
+        var offlineBytes = 0L
+        var offlineCount = 0
+        var speakerBytes = 0L
+        var speakerCount = 0
+        var otherBytes = 0L
+        var otherCount = 0
+
+        val dirSpecs = listOf(
+            Triple("offline_papers", "offline", "离线论文"),
+            Triple("speaker_pdf", "speaker", "讲稿 PDF 缓存"),
+            Triple("speaker_html", "speaker", "讲稿文档缓存"),
+            Triple("deck_notes", "speaker", "演示讲稿缓存"),
+            Triple("online_papers", "other", "在线阅读缓存"),
+            Triple("auth_images", "other", "封面缩略图"),
+            Triple("agent_artifacts", "other", "AI 产物附件")
+        )
+
+        for ((subdir, group, categoryLabel) in dirSpecs) {
+            val dir = cachesSubdir(subdir)
+            val entries = fm.contentsOfDirectoryAtPath(dir, error = null) ?: continue
+            for (rawEntry in entries) {
+                val fileName = rawEntry as? String ?: continue
+                if (fileName.startsWith(".")) continue
+                val fullPath = "$dir/$fileName"
+                val attrs = fm.attributesOfItemAtPath(fullPath, error = null)
+                val size = (attrs?.get("NSFileSize") as? Number)?.toLong() ?: 0L
+                val friendlyName = if (subdir == "offline_papers" || subdir == "online_papers") {
+                    val stem = fileName.substringBeforeLast('.')
+                    paperTitleMap[stem]?.let { "$it.pdf" } ?: fileName
+                } else {
+                    fileName
+                }
+                files.add(
+                    IosCachedFileItem(
+                        path = fullPath,
+                        name = friendlyName,
+                        group = group,
+                        categoryLabel = categoryLabel,
+                        sizeBytes = size
+                    )
+                )
+                when (group) {
+                    "offline" -> { offlineBytes += size; offlineCount++ }
+                    "speaker" -> { speakerBytes += size; speakerCount++ }
+                    else -> { otherBytes += size; otherCount++ }
+                }
+            }
+        }
+
+        val sorted = files.sortedByDescending { it.sizeBytes }
+        return IosStorageStats(
+            totalBytes = offlineBytes + speakerBytes + otherBytes,
+            offlineBytes = offlineBytes,
+            offlineCount = offlineCount,
+            speakerBytes = speakerBytes,
+            speakerCount = speakerCount,
+            otherBytes = otherBytes,
+            otherCount = otherCount,
+            files = sorted
+        )
+    }
+
+    fun deleteCachedPaths(paths: List<String>) {
+        val fm = NSFileManager.defaultManager
+        for (p in paths) {
+            fm.removeItemAtPath(p, error = null)
+        }
+    }
+
+    fun clearCacheGroup(group: String) {
+        val fm = NSFileManager.defaultManager
+        val subdirs = when (group) {
+            "offline" -> listOf("offline_papers")
+            "speaker" -> listOf("speaker_pdf", "speaker_html", "deck_notes")
+            "other" -> listOf("online_papers", "auth_images", "agent_artifacts")
+            else -> listOf(
+                "offline_papers",
+                "speaker_pdf",
+                "speaker_html",
+                "deck_notes",
+                "online_papers",
+                "auth_images",
+                "agent_artifacts"
+            )
+        }
+        for (subdir in subdirs) {
+            val dir = cachesSubdir(subdir)
+            val entries = fm.contentsOfDirectoryAtPath(dir, error = null) ?: continue
+            for (rawEntry in entries) {
+                val name = rawEntry as? String ?: continue
+                fm.removeItemAtPath("$dir/$name", error = null)
+            }
+        }
+    }
+
     companion object {
         private const val KEY_BASE_URL = "zhixu_ios_base_url"
         private const val KEY_CSRF = "zhixu_ios_csrf"
         private const val KEY_USERNAME = "zhixu_ios_username"
         private const val KEY_ROLE = "zhixu_ios_role"
         private const val KEY_DARK_THEME = "zhixu_ios_dark_theme"
+        private const val KEY_THEME_MODE = "zhixu_ios_theme_mode"
+        private const val KEY_PDF_PAGING = "zhixu_ios_pdf_paging"
+        private const val KEY_PDF_FILTER = "zhixu_ios_pdf_filter"
+        private const val KEY_HIGHLIGHT_COLOR = "zhixu_ios_highlight_color"
+        private const val KEY_KEEP_SCREEN_ON = "zhixu_ios_keep_screen_on"
+        private const val KEY_SPEAKER_AUTO_COLLAPSE = "zhixu_ios_speaker_auto_collapse"
+        private const val KEY_NOTIFY_AGENT = "zhixu_ios_notify_agent"
+        private const val KEY_NOTIFY_SPEAKER = "zhixu_ios_notify_speaker"
         private const val KEY_FONT_SP = "zhixu_ios_font_sp"
         private const val KEY_DISMISSED_UNMAPPED = "zhixu_ios_dismissed_unmapped"
     }

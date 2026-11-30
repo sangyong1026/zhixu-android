@@ -14,6 +14,10 @@ import site.sangyong.zhixu.data.model.PaperDto
 import site.sangyong.zhixu.data.model.ReadingOverviewResponse
 import site.sangyong.zhixu.data.model.SpeakerSlide
 import site.sangyong.zhixu.data.model.researchLayoutDisplayName
+import site.sangyong.zhixu.data.prefs.AppSettings
+import site.sangyong.zhixu.data.prefs.AppThemeMode
+import site.sangyong.zhixu.data.prefs.PdfColorFilterMode
+import site.sangyong.zhixu.data.prefs.PdfPagingMode
 import site.sangyong.zhixu.data.repository.CancellableStream
 import site.sangyong.zhixu.data.repository.PreparedUploadFile
 import site.sangyong.zhixu.ui.account.AccountController
@@ -50,6 +54,25 @@ data class IosDeckNotesBundle(
     val slides: List<SpeakerSlide>,
     val pdfNotes: List<IosDeckPdfNote>,
     val htmlNotes: List<IosDeckHtmlNote>
+)
+
+data class IosCachedFileItem(
+    val path: String,
+    val name: String,
+    val group: String, // "offline" | "speaker" | "other"
+    val categoryLabel: String,
+    val sizeBytes: Long
+)
+
+data class IosStorageStats(
+    val totalBytes: Long,
+    val offlineBytes: Long,
+    val offlineCount: Int,
+    val speakerBytes: Long,
+    val speakerCount: Int,
+    val otherBytes: Long,
+    val otherCount: Int,
+    val files: List<IosCachedFileItem>
 )
 
 data class IosPresentationItem(
@@ -376,8 +399,97 @@ class ZhixuIosBridge {
         }
     }
 
+    fun currentAppSettings(): AppSettings = gateway.appSettingsStateFlow.value
+
+    fun observeAppSettings(onChange: (AppSettings) -> Unit): CancellableStream =
+        observeFlow(mainScope, gateway.appSettingsStateFlow, onChange)
+
+    fun setThemeMode(mode: AppThemeMode) {
+        gateway.setThemeMode(mode)
+    }
+
     fun setDarkTheme(enabled: Boolean) {
         gateway.setDarkTheme(enabled)
+    }
+
+    fun setPdfPagingMode(mode: PdfPagingMode) {
+        gateway.setPdfPagingMode(mode)
+    }
+
+    fun setPdfColorFilterMode(mode: PdfColorFilterMode) {
+        gateway.setPdfColorFilterMode(mode)
+    }
+
+    fun setDefaultHighlightColor(color: String) {
+        gateway.setDefaultHighlightColor(color)
+    }
+
+    fun setKeepScreenOn(enabled: Boolean) {
+        gateway.setKeepScreenOn(enabled)
+    }
+
+    fun setSpeakerAutoCollapse(enabled: Boolean) {
+        gateway.setSpeakerAutoCollapse(enabled)
+    }
+
+    fun adjustBuiltinFont(deltaSp: Float) {
+        val next = (gateway.appSettingsStateFlow.value.builtinFontSp + deltaSp).coerceIn(15f, 26f)
+        mainScope.launch {
+            gateway.setBuiltinFontSp(next)
+        }
+    }
+
+    fun setNotifyAgentResult(enabled: Boolean) {
+        gateway.setNotifyAgentResult(enabled)
+    }
+
+    fun setNotifySpeakerLive(enabled: Boolean) {
+        gateway.setNotifySpeakerLive(enabled)
+    }
+
+    fun loadDismissedUnmappedCountAsync(onResult: (Int) -> Unit) {
+        mainScope.launch {
+            val count = runCatching { gateway.getDismissedUnmappedIds().size }.getOrDefault(0)
+            onResult(count)
+        }
+    }
+
+    fun clearDismissedUnmappedNoticesAsync(onDone: () -> Unit) {
+        mainScope.launch {
+            gateway.clearDismissedUnmappedIds()
+            onDone()
+        }
+    }
+
+    private fun buildPaperTitleMap(): Map<String, String> =
+        libraryController.uiState.value.allPapers.associate { row ->
+            val safeKey = row.paper.id.replace(Regex("[^A-Za-z0-9._-]"), "_").take(48).ifBlank { "item" }
+            safeKey to row.paper.title
+        }
+
+    fun loadStorageStatsAsync(onResult: (IosStorageStats) -> Unit) {
+        mainScope.launch {
+            val stats = gateway.collectStorageStats(buildPaperTitleMap())
+            onResult(stats)
+        }
+    }
+
+    fun deleteCachedPathsAsync(paths: List<String>, onDone: (IosStorageStats) -> Unit) {
+        mainScope.launch {
+            gateway.deleteCachedPaths(paths)
+            libraryController.refresh(initial = false)
+            homeController.refresh(initial = false)
+            onDone(gateway.collectStorageStats(buildPaperTitleMap()))
+        }
+    }
+
+    fun clearCacheGroupAsync(group: String, onDone: (IosStorageStats) -> Unit) {
+        mainScope.launch {
+            gateway.clearCacheGroup(group)
+            libraryController.refresh(initial = false)
+            homeController.refresh(initial = false)
+            onDone(gateway.collectStorageStats(buildPaperTitleMap()))
+        }
     }
 
     fun observeDarkTheme(onChange: (Boolean) -> Unit): CancellableStream =

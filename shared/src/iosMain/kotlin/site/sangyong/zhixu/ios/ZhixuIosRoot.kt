@@ -5,6 +5,7 @@ package site.sangyong.zhixu.ios
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,6 +49,7 @@ import site.sangyong.zhixu.core.ui.ZhixuCard
 import site.sangyong.zhixu.core.ui.ZhixuPrimaryButton
 import site.sangyong.zhixu.data.model.AgentHistoryDto
 import site.sangyong.zhixu.data.model.AgentOutputParser
+import site.sangyong.zhixu.data.prefs.AppThemeMode
 import site.sangyong.zhixu.ui.agent.AgentMarkdownContent
 import site.sangyong.zhixu.ui.agent.AgentSurfaceAssembler
 import site.sangyong.zhixu.ui.agent.AgentSurfaceBlock
@@ -66,7 +68,13 @@ fun AgentThreadViewController(
     bridge: ZhixuIosBridge,
     onOpenPreview: (title: String, url: String) -> Unit
 ): UIViewController = ComposeUIViewController {
-    val darkTheme by bridge.gateway.darkThemeFlow.collectAsState()
+    val appSettings by bridge.gateway.appSettingsStateFlow.collectAsState()
+    val systemDark = isSystemInDarkTheme()
+    val darkTheme = when (appSettings.themeMode) {
+        AppThemeMode.DARK -> true
+        AppThemeMode.LIGHT -> false
+        AppThemeMode.SYSTEM -> systemDark
+    }
     ZhixuTheme(darkTheme = darkTheme) {
         Surface(
             modifier = Modifier.fillMaxSize(),

@@ -8,6 +8,7 @@ final class ZhixuStore: ObservableObject {
 
     @Published var authState: Bool? = nil
     @Published var darkTheme: Bool = false
+    @Published var appSettings: AppSettings
     @Published var loginState: LoginUiState = LoginUiState(
         serverUrl: "https://zhixu.sangyong.site",
         username: "",
@@ -94,9 +95,13 @@ final class ZhixuStore: ObservableObject {
     init() {
         let b = ZhixuIosBridge()
         self.bridge = b
+        self.appSettings = b.currentAppSettings()
 
         streams.append(b.observeDarkTheme { [weak self] value in
             Task { @MainActor in self?.darkTheme = value.boolValue }
+        })
+        streams.append(b.observeAppSettings { [weak self] value in
+            Task { @MainActor in self?.appSettings = value }
         })
         streams.append(b.observeLoginState { [weak self] value in
             Task { @MainActor in self?.loginState = value }
