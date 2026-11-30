@@ -623,12 +623,14 @@ class ZhixuIosBridge {
         onSuccess: (PaperAnnotationDto) -> Unit,
         onError: (String) -> Unit
     ) {
+        val normalizedRects = rects.map { listOf(it.x, it.y, it.w, it.h) }
+        val effectiveText = noteText.trim().ifEmpty { if (normalizedRects.isNotEmpty()) "高亮" else "" }
         val req = SaveAnnotationRequest(
             page = page.coerceAtLeast(1),
-            text = noteText.trim(),
+            text = effectiveText,
             color = color.ifBlank { "yellow" },
             quote = quote.trim(),
-            rects = rects.map { listOf(it.x, it.y, it.w, it.h) }
+            rects = normalizedRects
         )
         mainScope.launch {
             runCatching {
@@ -654,13 +656,15 @@ class ZhixuIosBridge {
         onSuccess: (PaperAnnotationDto) -> Unit,
         onError: (String) -> Unit
     ) {
+        val normalizedRects = rects.map { listOf(it.x, it.y, it.w, it.h) }
+        val effectiveText = noteText.trim().ifEmpty { if (normalizedRects.isNotEmpty()) "高亮" else "" }
         val req = SaveAnnotationRequest(
             page = page.coerceAtLeast(1),
-            text = noteText.trim(),
+            text = effectiveText,
             rect = boxRect?.let { listOf(it.x, it.y, it.w, it.h) },
             color = color.ifBlank { "yellow" },
             quote = quote.trim(),
-            rects = rects.map { listOf(it.x, it.y, it.w, it.h) }
+            rects = normalizedRects
         )
         mainScope.launch {
             runCatching {

@@ -41,7 +41,7 @@ data class PaperReaderUiState(
     val isLoading: Boolean = true,
     val isDownloadingOffline: Boolean = false,
     val annotations: List<PaperAnnotationDto> = emptyList(),
-    val pageWords: List<PdfWordBox> = emptyList(),
+    val pageWordsByPage: Map<Int, List<PdfWordBox>> = emptyMap(),
     val isExtractingText: Boolean = false,
     val outline: List<PdfOutlineEntry> = emptyList(),
     val isOutlineLoading: Boolean = false,
@@ -50,15 +50,22 @@ data class PaperReaderUiState(
     val isSearching: Boolean = false,
     val activeSearchHitIndex: Int = -1,
     val currentPageSearchRects: List<List<Float>> = emptyList(),
+    val selectionPage: Int? = null,
     val selectionAnchorIdx: Int? = null,
     val selectionEndIdx: Int? = null,
-    val isSelectionMode: Boolean = false,
     val isBoxMarkMode: Boolean = false,
     val pendingBoxRect: List<Float>? = null,
     val selectedAnnotation: PaperAnnotationDto? = null,
     val syncStatusText: String = "",
+    val toastMessage: String? = null,
     val error: String? = null
 ) {
+    val pageWords: List<PdfWordBox>
+        get() = pageWordsByPage[currentPage].orEmpty()
+
+    val hasActiveSelection: Boolean
+        get() = selectionPage != null && selectionAnchorIdx != null
+
     val currentPageAnnotations: List<PaperAnnotationDto>
         get() = annotations.filter { it.page == currentPage }
 }
@@ -88,7 +95,9 @@ class PaperReaderViewModel(
 
     private var saveJob: Job? = null
     private var extractWordsJob: Job? = null
+    private var prefetchNextWordsJob: Job? = null
     private var searchJob: Job? = null
+    private var toastJob: Job? = null
     private var currentZoomBucket: String = "fit"
 
     init {
@@ -136,26 +145,74 @@ class PaperReaderViewModel(
         }
     }
 
+    private fun putCachedPageWords(page: Int, words: List<PdfWordBox>) {
+        val prev = _uiState.value.pageWordsByPage
+        val updated = LinkedHashMap<Int, List<PdfWordBox>>(prev.size + 1)
+        prev.forEach { (k, v) -> if (k != page) updated[k] = v }
+        updated[page] = words
+        while (updated.size > 12) {
+            val evictKey = updated.keys.firstOrNull { it != page && it != _uiState.value.selectionPage }
+                ?: updated.keys.first()
+            updated.remove(evictKey)
+        }
+        _uiState.value = _uiState.value.copy(pageWordsByPage = updated)
+    }
+
     private fun extractWordsForPage(pdfFile: File, page: Int, debounceMs: Long = 0L) {
         extractWordsJob?.cancel()
+        prefetchNextWordsJob?.cancel()
+        val cached = _uiState.value.pageWordsByPage[page]
+        if (cached != null) {
+            val query = _uiState.value.searchQuery
+            val matchRects = if (query.isNotBlank()) PdfBoxTextExtractor.findSearchMatchRects(cached, query) else emptyList()
+            _uiState.value = _uiState.value.copy(
+                currentPageSearchRects = matchRects,
+                isExtractingText = false
+            )
+            prefetchNextPageWords(pdfFile, page + 1)
+            return
+        }
         extractWordsJob = viewModelScope.launch {
             if (debounceMs > 0L) delay(debounceMs)
+            val existing = _uiState.value.pageWordsByPage[page]
+            if (existing != null) {
+                if (_uiState.value.currentPage == page) {
+                    val query = _uiState.value.searchQuery
+                    val matchRects = if (query.isNotBlank()) PdfBoxTextExtractor.findSearchMatchRects(existing, query) else emptyList()
+                    _uiState.value = _uiState.value.copy(
+                        currentPageSearchRects = matchRects,
+                        isExtractingText = false
+                    )
+                }
+                prefetchNextPageWords(pdfFile, page + 1)
+                return@launch
+            }
             _uiState.value = _uiState.value.copy(
                 isExtractingText = true,
-                pageWords = emptyList(),
-                currentPageSearchRects = emptyList(),
-                selectionAnchorIdx = null,
-                selectionEndIdx = null
+                currentPageSearchRects = emptyList()
             )
             val words = PdfBoxTextExtractor.extractPageWords(pdfFile, page)
+            putCachedPageWords(page, words)
             if (_uiState.value.currentPage == page) {
                 val query = _uiState.value.searchQuery
                 val matchRects = if (query.isNotBlank()) PdfBoxTextExtractor.findSearchMatchRects(words, query) else emptyList()
                 _uiState.value = _uiState.value.copy(
-                    pageWords = words,
                     currentPageSearchRects = matchRects,
                     isExtractingText = false
                 )
+            }
+            prefetchNextPageWords(pdfFile, page + 1)
+        }
+    }
+
+    private fun prefetchNextPageWords(pdfFile: File, nextPage: Int) {
+        val total = _uiState.value.totalPages
+        if (nextPage !in 1..total || _uiState.value.pageWordsByPage.containsKey(nextPage)) return
+        prefetchNextWordsJob = viewModelScope.launch {
+            delay(250L)
+            if (!_uiState.value.pageWordsByPage.containsKey(nextPage)) {
+                val words = PdfBoxTextExtractor.extractPageWords(pdfFile, nextPage)
+                putCachedPageWords(nextPage, words)
             }
         }
     }
@@ -237,6 +294,7 @@ class PaperReaderViewModel(
             currentPage = clamped,
             scrollFraction = 0.0,
             programmaticPageNonce = _uiState.value.programmaticPageNonce + 1,
+            selectionPage = null,
             selectionAnchorIdx = null,
             selectionEndIdx = null,
             pendingBoxRect = null,
@@ -251,11 +309,14 @@ class PaperReaderViewModel(
     fun onVisiblePageChanged(page: Int) {
         val clamped = page.coerceIn(1, _uiState.value.totalPages)
         if (clamped == _uiState.value.currentPage) return
+        val curSelPage = _uiState.value.selectionPage
+        val keepSelection = curSelPage != null && abs(clamped - curSelPage) <= 1
         _uiState.value = _uiState.value.copy(
             currentPage = clamped,
             scrollFraction = 0.0,
-            selectionAnchorIdx = null,
-            selectionEndIdx = null,
+            selectionPage = if (keepSelection) curSelPage else null,
+            selectionAnchorIdx = if (keepSelection) _uiState.value.selectionAnchorIdx else null,
+            selectionEndIdx = if (keepSelection) _uiState.value.selectionEndIdx else null,
             pendingBoxRect = null,
             selectedAnnotation = null
         )
@@ -322,44 +383,69 @@ class PaperReaderViewModel(
         }
     }
 
-    fun toggleSelectionMode() {
-        val next = !_uiState.value.isSelectionMode
-        _uiState.value = _uiState.value.copy(
-            isSelectionMode = next,
-            isBoxMarkMode = false,
-            selectionAnchorIdx = null,
-            selectionEndIdx = null,
-            pendingBoxRect = null
-        )
-    }
-
     fun toggleBoxMarkMode() {
         val next = !_uiState.value.isBoxMarkMode
         _uiState.value = _uiState.value.copy(
             isBoxMarkMode = next,
-            isSelectionMode = false,
+            selectionPage = null,
             selectionAnchorIdx = null,
             selectionEndIdx = null,
             pendingBoxRect = null
         )
     }
 
-    fun onTapWordIndex(idx: Int) {
+    fun startLongPressSelection(page: Int, nx: Float, ny: Float) {
         val st = _uiState.value
-        if (idx !in st.pageWords.indices) return
-        val anchor = st.selectionAnchorIdx
-        if (anchor == null) {
-            _uiState.value = st.copy(selectionAnchorIdx = idx, selectionEndIdx = idx)
-        } else {
-            _uiState.value = st.copy(selectionEndIdx = idx)
+        val cachedWords = st.pageWordsByPage[page]
+        if (cachedWords != null) {
+            applyLongPressHit(page, cachedWords, nx, ny)
+            return
         }
+        val path = st.localPdfPath ?: return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isExtractingText = true)
+            val words = PdfBoxTextExtractor.extractPageWords(File(path), page)
+            putCachedPageWords(page, words)
+            _uiState.value = _uiState.value.copy(isExtractingText = false)
+            applyLongPressHit(page, words, nx, ny)
+        }
+    }
+
+    private fun applyLongPressHit(page: Int, words: List<PdfWordBox>, nx: Float, ny: Float) {
+        val hitIdx = PdfBoxTextExtractor.findWordIndexAt(words, nx, ny)
+        if (hitIdx >= 0) {
+            _uiState.value = _uiState.value.copy(
+                selectionPage = page,
+                selectionAnchorIdx = hitIdx,
+                selectionEndIdx = hitIdx,
+                selectedAnnotation = null,
+                isBoxMarkMode = false,
+                pendingBoxRect = null
+            )
+        } else {
+            showToast("该位置未识别到可选文字，可在批注列表使用「框选」")
+        }
+    }
+
+    fun updateSelectionRange(page: Int, anchorIdx: Int, endIdx: Int) {
+        val st = _uiState.value
+        if (st.selectionPage != page) return
+        val words = st.pageWordsByPage[page] ?: return
+        if (words.isEmpty()) return
+        val clampedAnchor = anchorIdx.coerceIn(0, words.lastIndex)
+        val clampedEnd = endIdx.coerceIn(0, words.lastIndex)
+        if (st.selectionAnchorIdx == clampedAnchor && st.selectionEndIdx == clampedEnd) return
+        _uiState.value = st.copy(
+            selectionAnchorIdx = clampedAnchor,
+            selectionEndIdx = clampedEnd
+        )
     }
 
     fun clearSelection() {
         _uiState.value = _uiState.value.copy(
+            selectionPage = null,
             selectionAnchorIdx = null,
             selectionEndIdx = null,
-            isSelectionMode = false,
             isBoxMarkMode = false,
             pendingBoxRect = null
         )
@@ -371,13 +457,46 @@ class PaperReaderViewModel(
 
     fun buildSelectedQuoteAndRects(): Pair<String, List<List<Float>>> {
         val st = _uiState.value
+        val page = st.selectionPage ?: return "" to emptyList()
+        val words = st.pageWordsByPage[page].orEmpty()
         val a = st.selectionAnchorIdx ?: return "" to emptyList()
         val b = st.selectionEndIdx ?: a
-        return PdfBoxTextExtractor.buildSelectionPayload(st.pageWords, a, b)
+        return PdfBoxTextExtractor.buildSelectionPayload(words, a, b)
     }
 
     fun selectAnnotation(ann: PaperAnnotationDto?) {
         _uiState.value = _uiState.value.copy(selectedAnnotation = ann)
+    }
+
+    fun quickSaveHighlight() {
+        val selPage = _uiState.value.selectionPage ?: return
+        val (quote, rects) = buildSelectedQuoteAndRects()
+        if (quote.isBlank() || rects.isEmpty()) return
+        val req = SaveAnnotationRequest(
+            page = selPage,
+            text = "高亮",
+            color = appSettings.value.defaultHighlightColor,
+            quote = quote,
+            rects = rects
+        )
+        viewModelScope.launch {
+            runCatching {
+                repo.addPaperAnnotation(paperId, req)
+            }.onSuccess { created ->
+                _uiState.value = _uiState.value.copy(
+                    annotations = _uiState.value.annotations + created,
+                    selectionPage = null,
+                    selectionAnchorIdx = null,
+                    selectionEndIdx = null,
+                    isBoxMarkMode = false,
+                    pendingBoxRect = null,
+                    syncStatusText = "已高亮并同步"
+                )
+                showToast("已高亮并同步")
+            }.onFailure { err ->
+                _uiState.value = _uiState.value.copy(error = repo.network.formatThrowable(err))
+            }
+        }
     }
 
     fun saveNewAnnotation(
@@ -387,25 +506,30 @@ class PaperReaderViewModel(
         quote: String,
         rects: List<List<Float>>,
         boxRect: List<Float>?,
+        targetPage: Int = _uiState.value.currentPage,
         onDone: () -> Unit
     ) {
+        val effectiveText = when (mode) {
+            AnnotationComposerMode.HIGHLIGHT -> noteText.trim().ifEmpty { "高亮" }
+            else -> noteText.trim()
+        }
         val req = when (mode) {
             AnnotationComposerMode.HIGHLIGHT -> SaveAnnotationRequest(
-                page = _uiState.value.currentPage,
-                text = noteText.trim(),
+                page = targetPage,
+                text = effectiveText,
                 color = color,
                 quote = quote,
                 rects = rects
             )
             AnnotationComposerMode.RECT_BOX -> SaveAnnotationRequest(
-                page = _uiState.value.currentPage,
-                text = noteText.trim(),
+                page = targetPage,
+                text = effectiveText,
                 rect = boxRect,
                 color = color
             )
             AnnotationComposerMode.PAGE_NOTE -> SaveAnnotationRequest(
-                page = _uiState.value.currentPage,
-                text = noteText.trim(),
+                page = targetPage,
+                text = effectiveText,
                 color = color
             )
         }
@@ -417,13 +541,14 @@ class PaperReaderViewModel(
                 _uiState.value = _uiState.value.copy(
                     annotations = _uiState.value.annotations + created,
                     selectedAnnotation = created,
-                    isSelectionMode = false,
+                    selectionPage = null,
                     isBoxMarkMode = false,
                     selectionAnchorIdx = null,
                     selectionEndIdx = null,
                     pendingBoxRect = null,
                     syncStatusText = "批注已同步到知序账号"
                 )
+                showToast("批注已同步到知序")
                 onDone()
             }.onFailure { err ->
                 _uiState.value = _uiState.value.copy(error = repo.network.formatThrowable(err))
@@ -431,7 +556,43 @@ class PaperReaderViewModel(
         }
     }
 
-    fun deleteAnnotation(annotationId: String) {
+    fun updateAnnotation(
+        annotationId: String,
+        page: Int,
+        color: String,
+        noteText: String,
+        quote: String,
+        rects: List<List<Float>>,
+        boxRect: List<Float>?,
+        onDone: () -> Unit
+    ) {
+        val effectiveText = noteText.trim().ifEmpty { if (rects.isNotEmpty()) "高亮" else "" }
+        val req = SaveAnnotationRequest(
+            page = page,
+            text = effectiveText,
+            rect = boxRect,
+            color = color,
+            quote = quote,
+            rects = rects
+        )
+        viewModelScope.launch {
+            runCatching {
+                repo.updatePaperAnnotation(paperId, annotationId, req)
+            }.onSuccess { updated ->
+                _uiState.value = _uiState.value.copy(
+                    annotations = _uiState.value.annotations.map { if (it.id == annotationId) updated else it },
+                    selectedAnnotation = if (_uiState.value.selectedAnnotation?.id == annotationId) updated else _uiState.value.selectedAnnotation,
+                    syncStatusText = "批注已更新并同步"
+                )
+                showToast("批注已更新并同步")
+                onDone()
+            }.onFailure { err ->
+                _uiState.value = _uiState.value.copy(error = repo.network.formatThrowable(err))
+            }
+        }
+    }
+
+    fun deleteAnnotation(annotationId: String, onDone: () -> Unit = {}) {
         viewModelScope.launch {
             runCatching {
                 repo.deletePaperAnnotation(paperId, annotationId)
@@ -441,8 +602,21 @@ class PaperReaderViewModel(
                     selectedAnnotation = if (_uiState.value.selectedAnnotation?.id == annotationId) null else _uiState.value.selectedAnnotation,
                     syncStatusText = "已删除批注"
                 )
+                showToast("已删除批注")
+                onDone()
             }.onFailure { err ->
                 _uiState.value = _uiState.value.copy(error = repo.network.formatThrowable(err))
+            }
+        }
+    }
+
+    fun showToast(message: String) {
+        toastJob?.cancel()
+        _uiState.value = _uiState.value.copy(toastMessage = message)
+        toastJob = viewModelScope.launch {
+            delay(2200L)
+            if (_uiState.value.toastMessage == message) {
+                _uiState.value = _uiState.value.copy(toastMessage = null)
             }
         }
     }

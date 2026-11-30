@@ -176,6 +176,65 @@ object PdfBoxTextExtractor {
     }
 
     /**
+     * Finds the word index under a normalized [0..1] tap/long-press point, using exact box hit first
+     * and falling back to proximity within [toleranceX] / [toleranceY].
+     */
+    fun findWordIndexAt(
+        words: List<PdfWordBox>,
+        nx: Float,
+        ny: Float,
+        toleranceX: Float = 0.025f,
+        toleranceY: Float = 0.020f
+    ): Int {
+        if (words.isEmpty()) return -1
+        val exact = words.indexOfFirst { wb ->
+            nx in wb.left..wb.right && ny in wb.top..wb.bottom
+        }
+        if (exact >= 0) return exact
+
+        var bestIdx = -1
+        var bestDistSq = Float.MAX_VALUE
+        words.forEachIndexed { idx, wb ->
+            if (nx in (wb.left - toleranceX)..(wb.right + toleranceX) &&
+                ny in (wb.top - toleranceY)..(wb.bottom + toleranceY)
+            ) {
+                val cx = nx.coerceIn(wb.left, wb.right)
+                val cy = ny.coerceIn(wb.top, wb.bottom)
+                val dx = nx - cx
+                val dy = ny - cy
+                val dSq = dx * dx + dy * dy
+                if (dSq < bestDistSq) {
+                    bestDistSq = dSq
+                    bestIdx = idx
+                }
+            }
+        }
+        return bestIdx
+    }
+
+    /**
+     * Resolves the nearest word index when dragging a text selection handle, weighting vertical
+     * distance more heavily so selection stays on the dragged line across gaps or margins.
+     */
+    fun findNearestWordForHandle(words: List<PdfWordBox>, nx: Float, ny: Float): Int {
+        if (words.isEmpty()) return -1
+        var bestIdx = -1
+        var bestScore = Float.MAX_VALUE
+        words.forEachIndexed { idx, wb ->
+            val cx = nx.coerceIn(wb.left, wb.right)
+            val cy = ny.coerceIn(wb.top, wb.bottom)
+            val dx = nx - cx
+            val dy = ny - cy
+            val score = dy * dy * 9f + dx * dx
+            if (score < bestScore) {
+                bestScore = score
+                bestIdx = idx
+            }
+        }
+        return bestIdx
+    }
+
+    /**
      * Extracts PDF outline / bookmarks tree into a flattened list with nesting depth and 1-based page numbers.
      */
     suspend fun extractOutline(pdfFile: File): List<PdfOutlineEntry> = withContext(Dispatchers.IO) {

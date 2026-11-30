@@ -3,11 +3,15 @@ package site.sangyong.zhixu.ui.paper
 import android.content.Intent
 import android.graphics.Bitmap
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -22,9 +26,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -66,20 +72,32 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
@@ -90,16 +108,18 @@ import com.composables.icons.lucide.ChevronLeft
 import com.composables.icons.lucide.ChevronRight
 import com.composables.icons.lucide.ChevronUp
 import com.composables.icons.lucide.CircleAlert
+import com.composables.icons.lucide.Copy
 import com.composables.icons.lucide.Download
 import com.composables.icons.lucide.Eye
 import com.composables.icons.lucide.FileCheck
-import com.composables.icons.lucide.FileText
 import com.composables.icons.lucide.Highlighter
 import com.composables.icons.lucide.List
 import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.Pencil
 import com.composables.icons.lucide.Search
 import com.composables.icons.lucide.Share2
 import com.composables.icons.lucide.Sparkles
+import com.composables.icons.lucide.SquarePen
 import com.composables.icons.lucide.Trash2
 import com.composables.icons.lucide.X
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -118,12 +138,14 @@ import site.sangyong.zhixu.core.ui.ZhixuLightButton
 import site.sangyong.zhixu.core.ui.ZhixuPrimaryButton
 import site.sangyong.zhixu.data.model.PaperAnnotationDto
 import site.sangyong.zhixu.data.pdf.NativePdfDocument
+import site.sangyong.zhixu.data.pdf.PdfBoxTextExtractor
 import site.sangyong.zhixu.data.pdf.PdfColorFilterUtils
 import site.sangyong.zhixu.data.pdf.PdfWordBox
 import site.sangyong.zhixu.data.prefs.PdfColorFilterMode
 import site.sangyong.zhixu.data.prefs.PdfPagingMode
 import java.io.File
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -142,6 +164,7 @@ fun PaperReaderScreen(
     val density = LocalDensity.current
     val view = LocalView.current
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
 
     DisposableEffect(view, appSettings.keepScreenOn) {
         val prev = view.keepScreenOn
@@ -155,6 +178,8 @@ fun PaperReaderScreen(
     var showSearchHitsSheet by remember { mutableStateOf(false) }
     var pageJumpInput by remember(state.currentPage) { mutableStateOf(state.currentPage.toString()) }
     var showComposerSheet by remember { mutableStateOf(false) }
+    var editingAnnotationId by remember { mutableStateOf<String?>(null) }
+    var composerPage by remember { mutableStateOf(state.currentPage) }
     var composerMode by remember { mutableStateOf(AnnotationComposerMode.HIGHLIGHT) }
     var composerColor by remember(appSettings.defaultHighlightColor) {
         mutableStateOf(appSettings.defaultHighlightColor)
@@ -167,16 +192,36 @@ fun PaperReaderScreen(
 
     fun openComposer(
         mode: AnnotationComposerMode,
+        page: Int = state.currentPage,
         quote: String = "",
         rects: List<List<Float>> = emptyList(),
         boxRect: List<Float>? = null
     ) {
+        editingAnnotationId = null
+        composerPage = page
         composerMode = mode
         composerColor = appSettings.defaultHighlightColor
         composerQuote = quote
         composerRects = rects
         composerBoxRect = boxRect
         composerNote = ""
+        composerValidationErr = null
+        showComposerSheet = true
+    }
+
+    fun openEditComposer(ann: PaperAnnotationDto) {
+        editingAnnotationId = ann.id
+        composerPage = ann.page
+        composerMode = when {
+            ann.rects.isNotEmpty() -> AnnotationComposerMode.HIGHLIGHT
+            ann.rect != null -> AnnotationComposerMode.RECT_BOX
+            else -> AnnotationComposerMode.PAGE_NOTE
+        }
+        composerColor = ann.color.ifBlank { "yellow" }
+        composerQuote = ann.quote
+        composerRects = ann.rects
+        composerBoxRect = ann.rect
+        composerNote = if (ann.rects.isNotEmpty() && ann.text == "高亮") "" else ann.text
         composerValidationErr = null
         showComposerSheet = true
     }
@@ -274,7 +319,7 @@ fun PaperReaderScreen(
                 chromeHeight = 32.dp,
                 contentPadding = PaddingValues(horizontal = 8.dp)
             ) {
-                Icon(Lucide.FileText, contentDescription = null, modifier = Modifier.size(13.dp))
+                Icon(Lucide.Highlighter, contentDescription = null, modifier = Modifier.size(13.dp))
                 Text("${state.annotations.size}", fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
         }
@@ -385,8 +430,8 @@ fun PaperReaderScreen(
             ZhixuHairline()
         }
 
-        // Active Selection / Box Mode Banner
-        if (state.isSelectionMode || state.isBoxMarkMode) {
+        // Active Box Mark Mode Banner
+        if (state.isBoxMarkMode) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -396,56 +441,17 @@ fun PaperReaderScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = if (state.isSelectionMode) {
-                        if (state.selectionAnchorIdx == null) "可双指放大定位，再点击起点和终点词汇划词"
-                        else "已选中词段，可直接问 AI 或写批注"
-                    } else "在论文页面上拖动框选重点区域",
+                    text = "在论文页面上拖动框选重点区域",
                     fontSize = 12.sp,
                     color = ZhixuColors.CinnabarRed,
                     modifier = Modifier.weight(1f)
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (state.isSelectionMode && state.selectionAnchorIdx != null) {
-                        ZhixuLightButton(
-                            onClick = {
-                                val (quote, _) = viewModel.buildSelectedQuoteAndRects()
-                                if (quote.isNotEmpty()) {
-                                    val curPage = state.currentPage
-                                    viewModel.clearSelection()
-                                    onAskAiWithQuote(state.paperId, state.title, state.totalPages, curPage, quote)
-                                }
-                            },
-                            activeTint = true,
-                            chromeHeight = 32.dp,
-                            contentPadding = PaddingValues(horizontal = 9.dp)
-                        ) {
-                            Icon(Lucide.Sparkles, contentDescription = null, modifier = Modifier.size(12.dp))
-                            Text("问 AI", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                        ZhixuPrimaryButton(
-                            onClick = {
-                                val (quote, rects) = viewModel.buildSelectedQuoteAndRects()
-                                if (quote.isNotEmpty() && rects.isNotEmpty()) {
-                                    openComposer(
-                                        mode = AnnotationComposerMode.HIGHLIGHT,
-                                        quote = quote,
-                                        rects = rects
-                                    )
-                                }
-                            },
-                            chromeHeight = 32.dp,
-                            contentPadding = PaddingValues(horizontal = 10.dp)
-                        ) {
-                            Text("存批注", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                    ZhixuLightButton(
-                        onClick = viewModel::clearSelection,
-                        chromeHeight = 32.dp,
-                        contentPadding = PaddingValues(horizontal = 9.dp)
-                    ) {
-                        Text("取消", fontSize = 12.sp)
-                    }
+                ZhixuLightButton(
+                    onClick = viewModel::clearSelection,
+                    chromeHeight = 32.dp,
+                    contentPadding = PaddingValues(horizontal = 9.dp)
+                ) {
+                    Text("取消", fontSize = 12.sp)
                 }
             }
             ZhixuHairline()
@@ -470,13 +476,27 @@ fun PaperReaderScreen(
         }
 
         // 2. Native PDF Page Viewport (Horizontal Paging vs Vertical Continuous Scrolling)
+        var viewportCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+        var activeSelectionPageCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+        var selectionCoordsTick by remember { mutableStateOf(0) }
+        var isDraggingSelectionHandle by remember { mutableStateOf(false) }
+
+        LaunchedEffect(state.hasActiveSelection) {
+            if (!state.hasActiveSelection) {
+                isDraggingSelectionHandle = false
+                activeSelectionPageCoords = null
+            }
+        }
+
         BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .background(ZhixuColors.CanvasBg)
+                .onGloballyPositioned { viewportCoords = it }
         ) {
             val viewportWidthPx = with(density) { maxWidth.toPx() }.roundToInt().coerceAtLeast(360)
+            val viewportHeightPx = with(density) { maxHeight.toPx() }.roundToInt().coerceAtLeast(360)
             val totalPages = (pdfDoc?.pageCount ?: state.totalPages).coerceAtLeast(1)
 
             if (state.isLoading || pdfDoc == null) {
@@ -535,7 +555,7 @@ fun PaperReaderScreen(
                             state = pagerState,
                             beyondViewportPageCount = 1,
                             pageSpacing = 10.dp,
-                            userScrollEnabled = !state.isBoxMarkMode && !isCurrentPageZoomed,
+                            userScrollEnabled = !state.isBoxMarkMode && !isDraggingSelectionHandle && !isCurrentPageZoomed,
                             modifier = Modifier.fillMaxSize()
                         ) { pageIdx ->
                             val pageNumber = pageIdx + 1
@@ -573,8 +593,8 @@ fun PaperReaderScreen(
                                     .fillMaxSize()
                                     .zoomable(
                                         state = pageZoom,
-                                        enabled = !state.isBoxMarkMode,
-                                        onDoubleClick = if (state.isSelectionMode) noOpDoubleClick else DoubleClickToZoomListener.cycle()
+                                        enabled = !state.isBoxMarkMode && !isDraggingSelectionHandle,
+                                        onDoubleClick = if (state.hasActiveSelection) noOpDoubleClick else DoubleClickToZoomListener.cycle()
                                     )
                                     .verticalScroll(pageScroll)
                                     .padding(8.dp),
@@ -588,19 +608,26 @@ fun PaperReaderScreen(
                                     pageSurfaceColor = pageSurfaceBg,
                                     pageAnnotations = state.annotations.filter { it.page == pageNumber },
                                     searchMatchRects = if (pageNumber == state.currentPage) state.currentPageSearchRects else emptyList(),
-                                    pageWords = if (pageNumber == state.currentPage) state.pageWords else emptyList(),
-                                    isActiveSelectionPage = state.isSelectionMode && pageNumber == state.currentPage,
-                                    isSelectionMode = state.isSelectionMode,
+                                    pageWords = state.pageWordsByPage[pageNumber].orEmpty(),
+                                    isActiveSelectionPage = state.selectionPage == pageNumber && state.selectionAnchorIdx != null,
+                                    hasAnyActiveSelection = state.hasActiveSelection,
                                     isBoxMarkMode = state.isBoxMarkMode,
                                     selectionAnchorIdx = state.selectionAnchorIdx,
                                     selectionEndIdx = state.selectionEndIdx,
-                                    onTapWordIndex = viewModel::onTapWordIndex,
-                                    onActivatePageForSelection = { viewModel.onVisiblePageChanged(pageNumber) },
+                                    isDarkSurface = effectiveFilter == PdfColorFilterMode.NIGHT || (effectiveFilter == PdfColorFilterMode.FOLLOW_THEME && ZhixuColors.IsDark),
+                                    onLongPressPage = { nx, ny -> viewModel.startLongPressSelection(pageNumber, nx, ny) },
+                                    onUpdateSelectionRange = { a, b -> viewModel.updateSelectionRange(pageNumber, a, b) },
+                                    onDraggingHandleChange = { isDraggingSelectionHandle = it },
+                                    onClearSelection = viewModel::clearSelection,
+                                    onActiveSelectionCanvasPositioned = { coords ->
+                                        activeSelectionPageCoords = coords
+                                        selectionCoordsTick++
+                                    },
                                     onSelectAnnotation = viewModel::selectAnnotation,
                                     onCommitBoxRect = { box ->
                                         viewModel.onVisiblePageChanged(pageNumber)
                                         viewModel.setPendingBoxRect(box)
-                                        openComposer(mode = AnnotationComposerMode.RECT_BOX, boxRect = box)
+                                        openComposer(mode = AnnotationComposerMode.RECT_BOX, page = pageNumber, boxRect = box)
                                     }
                                 )
                             }
@@ -648,13 +675,13 @@ fun PaperReaderScreen(
                                 .fillMaxSize()
                                 .zoomable(
                                     state = continuousZoom,
-                                    enabled = !state.isBoxMarkMode,
-                                    onDoubleClick = if (state.isSelectionMode) noOpDoubleClick else DoubleClickToZoomListener.cycle()
+                                    enabled = !state.isBoxMarkMode && !isDraggingSelectionHandle,
+                                    onDoubleClick = if (state.hasActiveSelection) noOpDoubleClick else DoubleClickToZoomListener.cycle()
                                 )
                         ) {
                             LazyColumn(
                                 state = lazyListState,
-                                userScrollEnabled = !state.isBoxMarkMode,
+                                userScrollEnabled = !state.isBoxMarkMode && !isDraggingSelectionHandle,
                                 modifier = Modifier.fillMaxSize(),
                                 contentPadding = PaddingValues(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -681,25 +708,171 @@ fun PaperReaderScreen(
                                         pageSurfaceColor = pageSurfaceBg,
                                         pageAnnotations = state.annotations.filter { it.page == pageNumber },
                                         searchMatchRects = if (pageNumber == state.currentPage) state.currentPageSearchRects else emptyList(),
-                                        pageWords = if (pageNumber == state.currentPage) state.pageWords else emptyList(),
-                                        isActiveSelectionPage = state.isSelectionMode && pageNumber == state.currentPage,
-                                        isSelectionMode = state.isSelectionMode,
+                                        pageWords = state.pageWordsByPage[pageNumber].orEmpty(),
+                                        isActiveSelectionPage = state.selectionPage == pageNumber && state.selectionAnchorIdx != null,
+                                        hasAnyActiveSelection = state.hasActiveSelection,
                                         isBoxMarkMode = state.isBoxMarkMode,
                                         selectionAnchorIdx = state.selectionAnchorIdx,
                                         selectionEndIdx = state.selectionEndIdx,
-                                        onTapWordIndex = viewModel::onTapWordIndex,
-                                        onActivatePageForSelection = { viewModel.onVisiblePageChanged(pageNumber) },
+                                        isDarkSurface = effectiveFilter == PdfColorFilterMode.NIGHT || (effectiveFilter == PdfColorFilterMode.FOLLOW_THEME && ZhixuColors.IsDark),
+                                        onLongPressPage = { nx, ny -> viewModel.startLongPressSelection(pageNumber, nx, ny) },
+                                        onUpdateSelectionRange = { a, b -> viewModel.updateSelectionRange(pageNumber, a, b) },
+                                        onDraggingHandleChange = { isDraggingSelectionHandle = it },
+                                        onClearSelection = viewModel::clearSelection,
+                                        onActiveSelectionCanvasPositioned = { coords ->
+                                        activeSelectionPageCoords = coords
+                                        selectionCoordsTick++
+                                    },
                                         onSelectAnnotation = viewModel::selectAnnotation,
                                         onCommitBoxRect = { box ->
                                             viewModel.onVisiblePageChanged(pageNumber)
                                             viewModel.setPendingBoxRect(box)
-                                            openComposer(mode = AnnotationComposerMode.RECT_BOX, boxRect = box)
+                                            openComposer(mode = AnnotationComposerMode.RECT_BOX, page = pageNumber, boxRect = box)
                                         }
                                     )
                                 }
                             }
                         }
                     }
+                }
+            }
+
+            // Native-style floating selection menu pill above/below selected text
+            val selPage = state.selectionPage
+            val selAnchor = state.selectionAnchorIdx
+            val selWords = if (selPage != null) state.pageWordsByPage[selPage].orEmpty() else emptyList()
+            if (state.hasActiveSelection && selPage != null && selAnchor != null && selWords.isNotEmpty() &&
+                !isDraggingSelectionHandle && !showComposerSheet && !showAnnotationsSheet
+            ) {
+                val lo = min(selAnchor, state.selectionEndIdx ?: selAnchor).coerceIn(0, selWords.lastIndex)
+                val hi = max(selAnchor, state.selectionEndIdx ?: selAnchor).coerceIn(0, selWords.lastIndex)
+                val slice = selWords.subList(lo, hi + 1)
+                val selMinX = slice.minOf { it.left }
+                val selMaxX = slice.maxOf { it.right }
+                val selMinY = slice.minOf { it.top }
+                val selMaxY = slice.maxOf { it.bottom }
+                val selCenterX = (selMinX + selMaxX) * 0.5f
+
+                var menuSize by remember { mutableStateOf(IntSize.Zero) }
+                val vp = viewportCoords
+                val canvasCoords = activeSelectionPageCoords
+                val padPx = with(density) { 10.dp.roundToPx() }
+                val gapAbovePx = with(density) { 12.dp.roundToPx() }
+                val gapBelowPx = with(density) { 28.dp.roundToPx() }
+
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = ZhixuColors.SheetWhite,
+                    border = BorderStroke(0.8.dp, ZhixuColors.ButtonBorder),
+                    shadowElevation = 10.dp,
+                    modifier = Modifier
+                        .offset {
+                            @Suppress("UNUSED_EXPRESSION")
+                            selectionCoordsTick
+                            val maxMenuX = (viewportWidthPx - menuSize.width - padPx).coerceAtLeast(padPx)
+                            val maxMenuY = (viewportHeightPx - menuSize.height - padPx).coerceAtLeast(padPx)
+                            if (vp != null && canvasCoords != null && vp.isAttached && canvasCoords.isAttached) {
+                                val cSize = canvasCoords.size
+                                val topInVp = vp.localPositionOf(
+                                    canvasCoords,
+                                    Offset(selCenterX * cSize.width, selMinY * cSize.height)
+                                )
+                                val bottomInVp = vp.localPositionOf(
+                                    canvasCoords,
+                                    Offset(selCenterX * cSize.width, selMaxY * cSize.height)
+                                )
+                                val desiredX = (topInVp.x - menuSize.width * 0.5f).roundToInt().coerceIn(padPx, maxMenuX)
+                                val aboveY = (topInVp.y - menuSize.height - gapAbovePx).roundToInt()
+                                val belowY = (bottomInVp.y + gapBelowPx).roundToInt()
+                                val desiredY = if (aboveY >= padPx) aboveY else belowY.coerceIn(padPx, maxMenuY)
+                                IntOffset(desiredX, desiredY)
+                            } else {
+                                val fallbackX = ((viewportWidthPx - menuSize.width) / 2).coerceIn(padPx, maxMenuX)
+                                IntOffset(fallbackX, padPx)
+                            }
+                        }
+                        .onSizeChanged { menuSize = it }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SelectionMenuActionButton(
+                            icon = Lucide.Highlighter,
+                            label = "高亮",
+                            tint = Color(0xFFC49010),
+                            onClick = { viewModel.quickSaveHighlight() }
+                        )
+                        SelectionMenuDivider()
+                        SelectionMenuActionButton(
+                            icon = Lucide.SquarePen,
+                            label = "批注",
+                            tint = ZhixuColors.InkPrimary,
+                            onClick = {
+                                val (quote, rects) = viewModel.buildSelectedQuoteAndRects()
+                                if (quote.isNotEmpty() && rects.isNotEmpty()) {
+                                    openComposer(
+                                        mode = AnnotationComposerMode.HIGHLIGHT,
+                                        page = selPage,
+                                        quote = quote,
+                                        rects = rects
+                                    )
+                                }
+                            }
+                        )
+                        SelectionMenuDivider()
+                        SelectionMenuActionButton(
+                            icon = Lucide.Copy,
+                            label = "复制",
+                            tint = ZhixuColors.InkPrimary,
+                            onClick = {
+                                val (quote, _) = viewModel.buildSelectedQuoteAndRects()
+                                if (quote.isNotEmpty()) {
+                                    clipboard.setText(AnnotatedString(quote))
+                                    viewModel.clearSelection()
+                                    viewModel.showToast("已复制选中文字")
+                                }
+                            }
+                        )
+                        SelectionMenuDivider()
+                        SelectionMenuActionButton(
+                            icon = Lucide.Sparkles,
+                            label = "问 AI",
+                            tint = ZhixuColors.CinnabarRed,
+                            onClick = {
+                                val (quote, _) = viewModel.buildSelectedQuoteAndRects()
+                                if (quote.isNotEmpty()) {
+                                    viewModel.clearSelection()
+                                    onAskAiWithQuote(state.paperId, state.title, state.totalPages, selPage, quote)
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+
+            // Ephemeral green confirmation toast pill
+            androidx.compose.animation.AnimatedVisibility(
+                visible = state.toastMessage != null,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = if (state.selectedAnnotation != null) 110.dp else 14.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = ZhixuColors.LiveGreenWash,
+                    border = BorderStroke(0.7.dp, ZhixuColors.LiveGreenBorder),
+                    shadowElevation = 4.dp
+                ) {
+                    Text(
+                        text = state.toastMessage.orEmpty(),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ZhixuColors.LiveGreen,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                    )
                 }
             }
 
@@ -725,7 +898,7 @@ fun PaperReaderScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("第 ${selectedAnn.page} 页批注", style = MaterialTheme.typography.titleSmall)
+                            Text("第 ${selectedAnn.page} 页 · ${colorLabel(selectedAnn.color)}", style = MaterialTheme.typography.titleSmall)
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -742,6 +915,15 @@ fun PaperReaderScreen(
                                     Icon(Lucide.Sparkles, contentDescription = null, modifier = Modifier.size(12.dp))
                                     Text("问 AI", fontSize = 11.5.sp)
                                 }
+                                ZhixuIconButton(
+                                    icon = Lucide.Pencil,
+                                    contentDescription = "编辑批注",
+                                    tint = ZhixuColors.InkPrimary,
+                                    onClick = {
+                                        viewModel.selectAnnotation(null)
+                                        openEditComposer(selectedAnn)
+                                    }
+                                )
                                 ZhixuIconButton(
                                     icon = Lucide.Trash2,
                                     contentDescription = "删除批注",
@@ -761,10 +943,18 @@ fun PaperReaderScreen(
                                 text = "“${selectedAnn.quote}”",
                                 fontSize = 12.sp,
                                 fontStyle = FontStyle.Italic,
-                                color = ZhixuColors.InkMuted
+                                color = ZhixuColors.InkMuted,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        if (selectedAnn.text.isNotBlank()) {
+                        if (selectedAnn.rects.isNotEmpty() && selectedAnn.text == "高亮") {
+                            Text(
+                                text = "纯高亮（点击编辑可补充批注）",
+                                fontSize = 12.sp,
+                                color = ZhixuColors.InkSubtle
+                            )
+                        } else if (selectedAnn.text.isNotBlank()) {
                             Text(text = selectedAnn.text, fontSize = 13.sp, color = ZhixuColors.InkPrimary)
                         }
                     }
@@ -772,13 +962,13 @@ fun PaperReaderScreen(
             }
         }
 
-        // 3. Bottom Bar (Paging + Quick Highlight/Annotate Actions)
+        // 3. Bottom Bar (Paging & Quick TOC/Jump)
         ZhixuHairline()
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(ZhixuColors.PanelBg)
-                .padding(horizontal = 8.dp, vertical = 5.dp),
+                .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -786,7 +976,7 @@ fun PaperReaderScreen(
                 onClick = { viewModel.goToPage(state.currentPage - 1) },
                 enabled = state.currentPage > 1,
                 chromeHeight = 36.dp,
-                contentPadding = PaddingValues(horizontal = 10.dp)
+                contentPadding = PaddingValues(horizontal = 12.dp)
             ) {
                 Icon(Lucide.ChevronLeft, contentDescription = null, modifier = Modifier.size(14.dp))
                 Text("上页", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
@@ -799,7 +989,7 @@ fun PaperReaderScreen(
                 },
                 softBackground = true,
                 chromeHeight = 36.dp,
-                contentPadding = PaddingValues(horizontal = 10.dp)
+                contentPadding = PaddingValues(horizontal = 12.dp)
             ) {
                 Icon(Lucide.List, contentDescription = "目录与跳页", modifier = Modifier.size(13.dp))
                 Text(
@@ -810,32 +1000,14 @@ fun PaperReaderScreen(
                 )
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                ZhixuLightButton(
-                    onClick = {
-                        if (state.pageWords.isNotEmpty()) {
-                            viewModel.toggleSelectionMode()
-                        } else {
-                            openComposer(mode = AnnotationComposerMode.PAGE_NOTE)
-                        }
-                    },
-                    activeTint = state.isSelectionMode,
-                    chromeHeight = 36.dp,
-                    contentPadding = PaddingValues(horizontal = 9.dp)
-                ) {
-                    Icon(Lucide.Highlighter, contentDescription = null, modifier = Modifier.size(14.dp))
-                    Text(if (state.isSelectionMode) "选词中" else "划词批注", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                }
-
-                ZhixuLightButton(
-                    onClick = { viewModel.goToPage(state.currentPage + 1) },
-                    enabled = state.currentPage < state.totalPages,
-                    chromeHeight = 36.dp,
-                    contentPadding = PaddingValues(horizontal = 10.dp)
-                ) {
-                    Text("下页", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    Icon(Lucide.ChevronRight, contentDescription = null, modifier = Modifier.size(14.dp))
-                }
+            ZhixuLightButton(
+                onClick = { viewModel.goToPage(state.currentPage + 1) },
+                enabled = state.currentPage < state.totalPages,
+                chromeHeight = 36.dp,
+                contentPadding = PaddingValues(horizontal = 12.dp)
+            ) {
+                Text("下页", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Icon(Lucide.ChevronRight, contentDescription = null, modifier = Modifier.size(14.dp))
             }
         }
     }
@@ -910,7 +1082,7 @@ fun PaperReaderScreen(
                 }
 
                 if (state.annotations.isEmpty()) {
-                    Text("暂无个人批注。可用「划词批注」、「区域框选」或「记页笔记」同步保存到知序账号。", style = MaterialTheme.typography.bodySmall)
+                    Text("暂无个人批注。长按论文正文即可高亮或批注，也支持「区域框选」或「记页笔记」同步保存到知序账号。", style = MaterialTheme.typography.bodySmall)
                 } else {
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(state.annotations, key = { it.id }) { ann ->
@@ -938,23 +1110,41 @@ fun PaperReaderScreen(
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Bold
                                         )
-                                        ZhixuLightButton(
-                                            onClick = {
-                                                showAnnotationsSheet = false
-                                                onAskAiWithAnnotation(state.paperId, state.title, ann)
-                                            },
-                                            activeTint = true,
-                                            chromeHeight = 28.dp,
-                                            contentPadding = PaddingValues(horizontal = 8.dp)
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Icon(Lucide.Sparkles, contentDescription = null, modifier = Modifier.size(12.dp))
-                                            Text("问 AI", fontSize = 11.sp)
+                                            ZhixuLightButton(
+                                                onClick = {
+                                                    showAnnotationsSheet = false
+                                                    openEditComposer(ann)
+                                                },
+                                                chromeHeight = 28.dp,
+                                                contentPadding = PaddingValues(horizontal = 8.dp)
+                                            ) {
+                                                Icon(Lucide.Pencil, contentDescription = null, modifier = Modifier.size(11.dp))
+                                                Text("编辑", fontSize = 11.sp)
+                                            }
+                                            ZhixuLightButton(
+                                                onClick = {
+                                                    showAnnotationsSheet = false
+                                                    onAskAiWithAnnotation(state.paperId, state.title, ann)
+                                                },
+                                                activeTint = true,
+                                                chromeHeight = 28.dp,
+                                                contentPadding = PaddingValues(horizontal = 8.dp)
+                                            ) {
+                                                Icon(Lucide.Sparkles, contentDescription = null, modifier = Modifier.size(12.dp))
+                                                Text("问 AI", fontSize = 11.sp)
+                                            }
                                         }
                                     }
                                     if (ann.quote.isNotBlank()) {
                                         Text("“${ann.quote}”", fontSize = 12.sp, fontStyle = FontStyle.Italic, color = ZhixuColors.InkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     }
-                                    if (ann.text.isNotBlank()) {
+                                    if (ann.rects.isNotEmpty() && ann.text == "高亮") {
+                                        Text("纯高亮", fontSize = 12.sp, color = ZhixuColors.InkSubtle)
+                                    } else if (ann.text.isNotBlank()) {
                                         Text(ann.text, fontSize = 13.sp, color = ZhixuColors.InkPrimary)
                                     }
                                 }
@@ -966,9 +1156,10 @@ fun PaperReaderScreen(
         }
     }
 
-    // Annotation Composer Sheet
+    // Annotation Composer / Editor Sheet
     if (showComposerSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val isEditing = editingAnnotationId != null
         ModalBottomSheet(
             onDismissRequest = { showComposerSheet = false },
             sheetState = sheetState,
@@ -981,10 +1172,14 @@ fun PaperReaderScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = when (composerMode) {
-                        AnnotationComposerMode.HIGHLIGHT -> "保存划词高亮与批注"
-                        AnnotationComposerMode.RECT_BOX -> "保存区域框选标记"
-                        AnnotationComposerMode.PAGE_NOTE -> "新增第 ${state.currentPage} 页笔记"
+                    text = if (isEditing) {
+                        "编辑第 $composerPage 页批注"
+                    } else {
+                        when (composerMode) {
+                            AnnotationComposerMode.HIGHLIGHT -> "添加划词批注"
+                            AnnotationComposerMode.RECT_BOX -> "保存区域框选标记"
+                            AnnotationComposerMode.PAGE_NOTE -> "新增第 $composerPage 页笔记"
+                        }
                     },
                     style = MaterialTheme.typography.titleMedium
                 )
@@ -1037,7 +1232,15 @@ fun PaperReaderScreen(
                     modifier = Modifier.fillMaxWidth(),
                     minLines = 2,
                     maxLines = 4,
-                    label = { Text(if (composerMode == AnnotationComposerMode.HIGHLIGHT) "批注内容（必填，与网页端同步）" else "批注或笔记内容") },
+                    label = {
+                        Text(
+                            when (composerMode) {
+                                AnnotationComposerMode.HIGHLIGHT -> "批注内容（选填，留空则仅保留高亮）"
+                                AnnotationComposerMode.RECT_BOX -> "批注内容（选填）"
+                                AnnotationComposerMode.PAGE_NOTE -> "页笔记内容（必填）"
+                            }
+                        )
+                    },
                     shape = RoundedCornerShape(10.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = ZhixuColors.CinnabarRed,
@@ -1056,10 +1259,15 @@ fun PaperReaderScreen(
 
                 ZhixuPrimaryButton(
                     onClick = {
+                        val effectiveNote = if (composerMode == AnnotationComposerMode.HIGHLIGHT) {
+                            composerNote.trim().ifEmpty { "高亮" }
+                        } else {
+                            composerNote.trim()
+                        }
                         val err = ReadingContractUtils.validateAnnotation(
-                            page = state.currentPage,
+                            page = composerPage,
                             totalPages = state.totalPages,
-                            text = composerNote,
+                            text = effectiveNote,
                             quote = composerQuote,
                             rects = composerRects,
                             rect = composerBoxRect,
@@ -1068,20 +1276,51 @@ fun PaperReaderScreen(
                         if (err != null) {
                             composerValidationErr = err
                         } else {
-                            viewModel.saveNewAnnotation(
-                                mode = composerMode,
-                                color = composerColor,
-                                noteText = composerNote,
-                                quote = composerQuote,
-                                rects = composerRects,
-                                boxRect = composerBoxRect,
-                                onDone = { showComposerSheet = false }
-                            )
+                            val targetEditId = editingAnnotationId
+                            if (targetEditId != null) {
+                                viewModel.updateAnnotation(
+                                    annotationId = targetEditId,
+                                    page = composerPage,
+                                    color = composerColor,
+                                    noteText = effectiveNote,
+                                    quote = composerQuote,
+                                    rects = composerRects,
+                                    boxRect = composerBoxRect,
+                                    onDone = { showComposerSheet = false }
+                                )
+                            } else {
+                                viewModel.saveNewAnnotation(
+                                    mode = composerMode,
+                                    color = composerColor,
+                                    noteText = effectiveNote,
+                                    quote = composerQuote,
+                                    rects = composerRects,
+                                    boxRect = composerBoxRect,
+                                    targetPage = composerPage,
+                                    onDone = { showComposerSheet = false }
+                                )
+                            }
                         }
                     },
                     fillWidth = true
                 ) {
-                    Text("保存并同步到账号", fontWeight = FontWeight.SemiBold)
+                    Text(if (isEditing) "更新并同步到账号" else "保存并同步到账号", fontWeight = FontWeight.SemiBold)
+                }
+
+                if (editingAnnotationId != null) {
+                    val delId = editingAnnotationId!!
+                    ZhixuLightButton(
+                        onClick = {
+                            viewModel.deleteAnnotation(delId) {
+                                showComposerSheet = false
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        activeTint = true
+                    ) {
+                        Icon(Lucide.Trash2, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Text("删除此批注", fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }
@@ -1334,6 +1573,36 @@ fun PaperReaderScreen(
 }
 
 @Composable
+private fun SelectionMenuActionButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(14.dp))
+        Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ZhixuColors.InkPrimary)
+    }
+}
+
+@Composable
+private fun SelectionMenuDivider() {
+    Box(
+        modifier = Modifier
+            .width(0.8.dp)
+            .height(18.dp)
+            .background(ZhixuColors.Hairline)
+    )
+}
+
+@Composable
 private fun CompactTopAction(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     contentDescription: String,
@@ -1368,18 +1637,26 @@ private fun PaperPdfPageCanvas(
     searchMatchRects: List<List<Float>>,
     pageWords: List<PdfWordBox>,
     isActiveSelectionPage: Boolean,
-    isSelectionMode: Boolean,
+    hasAnyActiveSelection: Boolean,
     isBoxMarkMode: Boolean,
     selectionAnchorIdx: Int?,
     selectionEndIdx: Int?,
-    onTapWordIndex: (Int) -> Unit,
-    onActivatePageForSelection: () -> Unit,
+    isDarkSurface: Boolean,
+    onLongPressPage: (Float, Float) -> Unit,
+    onUpdateSelectionRange: (Int, Int) -> Unit,
+    onDraggingHandleChange: (Boolean) -> Unit,
+    onClearSelection: () -> Unit,
+    onActiveSelectionCanvasPositioned: (LayoutCoordinates) -> Unit,
     onSelectAnnotation: (PaperAnnotationDto?) -> Unit,
     onCommitBoxRect: (List<Float>) -> Unit
 ) {
     var dragStartNorm by remember(pageNumber) { mutableStateOf<Offset?>(null) }
     var dragEndNorm by remember(pageNumber) { mutableStateOf<Offset?>(null) }
     val palette = LocalZhixuColors.current
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val handleRadiusPx = with(density) { 8.5.dp.toPx() }
+    val handleHitRadiusPx = with(density) { 36.dp.toPx() }
 
     if (bitmap == null) {
         Surface(
@@ -1407,6 +1684,13 @@ private fun PaperPdfPageCanvas(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(bitmap.width.toFloat() / bitmap.height.toFloat())
+                .then(
+                    if (isActiveSelectionPage) {
+                        Modifier.onGloballyPositioned(onActiveSelectionCanvasPositioned)
+                    } else {
+                        Modifier
+                    }
+                )
         ) {
             Image(
                 bitmap = bitmap.asImageBitmap(),
@@ -1419,7 +1703,7 @@ private fun PaperPdfPageCanvas(
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(pageNumber, isSelectionMode, isBoxMarkMode, isActiveSelectionPage, pageWords, pageAnnotations) {
+                    .pointerInput(pageNumber, isBoxMarkMode, hasAnyActiveSelection, pageAnnotations) {
                         if (isBoxMarkMode) {
                             detectDragGestures(
                                 onDragStart = { start ->
@@ -1450,38 +1734,16 @@ private fun PaperPdfPageCanvas(
                                 }
                             )
                         } else {
-                            detectTapGestures { tap ->
-                                val w = size.width.toFloat().coerceAtLeast(1f)
-                                val h = size.height.toFloat().coerceAtLeast(1f)
-                                val nx = tap.x / w
-                                val ny = tap.y / h
-
-                                if (isSelectionMode) {
-                                    if (!isActiveSelectionPage) {
-                                        onActivatePageForSelection()
-                                    } else {
-                                        var hitIdx = pageWords.indexOfFirst { wb ->
-                                            nx in wb.left..wb.right && ny in wb.top..wb.bottom
-                                        }
-                                        if (hitIdx < 0) {
-                                            var bestDist = Float.MAX_VALUE
-                                            pageWords.forEachIndexed { idx, wb ->
-                                                if (nx in (wb.left - 0.018f)..(wb.right + 0.018f) &&
-                                                    ny in (wb.top - 0.018f)..(wb.bottom + 0.018f)
-                                                ) {
-                                                    val cx = (wb.left + wb.right) * 0.5f
-                                                    val cy = (wb.top + wb.bottom) * 0.5f
-                                                    val d = (nx - cx) * (nx - cx) + (ny - cy) * (ny - cy)
-                                                    if (d < bestDist) {
-                                                        bestDist = d
-                                                        hitIdx = idx
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        if (hitIdx >= 0) onTapWordIndex(hitIdx)
+                            detectTapGestures(
+                                onTap = { tap ->
+                                    if (hasAnyActiveSelection) {
+                                        onClearSelection()
+                                        return@detectTapGestures
                                     }
-                                } else {
+                                    val w = size.width.toFloat().coerceAtLeast(1f)
+                                    val h = size.height.toFloat().coerceAtLeast(1f)
+                                    val nx = tap.x / w
+                                    val ny = tap.y / h
                                     val hitAnn = pageAnnotations.firstOrNull { ann ->
                                         val inRects = ann.rects.any { r ->
                                             r.size == 4 && nx in r[0]..(r[0] + r[2]) && ny in r[1]..(r[1] + r[3])
@@ -1492,8 +1754,14 @@ private fun PaperPdfPageCanvas(
                                         inRects || inBox
                                     }
                                     onSelectAnnotation(hitAnn)
+                                },
+                                onLongPress = { pos ->
+                                    val w = size.width.toFloat().coerceAtLeast(1f)
+                                    val h = size.height.toFloat().coerceAtLeast(1f)
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onLongPressPage((pos.x / w).coerceIn(0f, 1f), (pos.y / h).coerceIn(0f, 1f))
                                 }
-                            }
+                            )
                         }
                     }
             ) {
@@ -1542,20 +1810,58 @@ private fun PaperPdfPageCanvas(
                     }
                 }
 
-                // Draw active word selection range
+                // Draw native-style active text selection + carets + teardrop handles
                 if (isActiveSelectionPage && selectionAnchorIdx != null && pageWords.isNotEmpty()) {
                     val a = selectionAnchorIdx
                     val b = selectionEndIdx ?: a
                     val lo = min(a, b).coerceIn(0, pageWords.lastIndex)
                     val hi = max(a, b).coerceIn(0, pageWords.lastIndex)
-                    for (i in lo..hi) {
-                        val wb = pageWords[i]
-                        drawRect(
-                            color = palette.highlightYellow,
-                            topLeft = Offset(wb.left * cw, wb.top * ch),
-                            size = Size((wb.right - wb.left) * cw, (wb.bottom - wb.top) * ch)
-                        )
+                    val selectionColor = if (isDarkSurface) Color(0x6642A5F5) else Color(0x471E88E5)
+                    val caretColor = Color(0xFF1A73E8)
+                    val caretBorderColor = Color.White
+
+                    val (_, mergedRects) = PdfBoxTextExtractor.buildSelectionPayload(pageWords, lo, hi)
+                    mergedRects.forEach { r ->
+                        if (r.size == 4) {
+                            drawRect(
+                                color = selectionColor,
+                                topLeft = Offset(r[0] * cw, r[1] * ch),
+                                size = Size(r[2] * cw, r[3] * ch)
+                            )
+                        }
                     }
+
+                    val firstW = pageWords[lo]
+                    val lastW = pageWords[hi]
+                    val caretStrokePx = 2.2.dp.toPx()
+
+                    drawLine(
+                        color = caretColor,
+                        start = Offset(firstW.left * cw, firstW.top * ch),
+                        end = Offset(firstW.left * cw, firstW.bottom * ch),
+                        strokeWidth = caretStrokePx
+                    )
+                    drawLine(
+                        color = caretColor,
+                        start = Offset(lastW.right * cw, lastW.top * ch),
+                        end = Offset(lastW.right * cw, lastW.bottom * ch),
+                        strokeWidth = caretStrokePx
+                    )
+
+                    drawTeardropHandle(
+                        tip = Offset(firstW.left * cw, firstW.bottom * ch),
+                        tiltLeft = true,
+                        radiusPx = handleRadiusPx,
+                        fillColor = caretColor,
+                        borderColor = caretBorderColor
+                    )
+                    drawTeardropHandle(
+                        tip = Offset(lastW.right * cw, lastW.bottom * ch),
+                        tiltLeft = false,
+                        radiusPx = handleRadiusPx,
+                        fillColor = caretColor,
+                        borderColor = caretBorderColor
+                    )
                 }
 
                 // Draw active drag box
@@ -1579,8 +1885,94 @@ private fun PaperPdfPageCanvas(
                     )
                 }
             }
+
+            // Sibling handle-drag interceptor overlay when this page owns the active selection
+            if (isActiveSelectionPage && selectionAnchorIdx != null && pageWords.isNotEmpty() && !isBoxMarkMode) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(pageNumber, pageWords, selectionAnchorIdx, selectionEndIdx) {
+                            val dirY = 1.35f * handleRadiusPx
+                            val dirX = 0.85f * handleRadiusPx
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                val lo = min(selectionAnchorIdx, selectionEndIdx ?: selectionAnchorIdx).coerceIn(0, pageWords.lastIndex)
+                                val hi = max(selectionAnchorIdx, selectionEndIdx ?: selectionAnchorIdx).coerceIn(0, pageWords.lastIndex)
+                                val firstW = pageWords[lo]
+                                val lastW = pageWords[hi]
+                                val cw = size.width.toFloat().coerceAtLeast(1f)
+                                val ch = size.height.toFloat().coerceAtLeast(1f)
+                                val startCenter = Offset(firstW.left * cw - dirX, firstW.bottom * ch + dirY)
+                                val endCenter = Offset(lastW.right * cw + dirX, lastW.bottom * ch + dirY)
+
+                                val dStart = hypot(down.position.x - startCenter.x, down.position.y - startCenter.y)
+                                val dEnd = hypot(down.position.x - endCenter.x, down.position.y - endCenter.y)
+                                val draggingStart = when {
+                                    dStart <= handleHitRadiusPx && dEnd <= handleHitRadiusPx -> dStart <= dEnd
+                                    dStart <= handleHitRadiusPx -> true
+                                    dEnd <= handleHitRadiusPx -> false
+                                    else -> null
+                                } ?: return@awaitEachGesture
+
+                                down.consume()
+                                onDraggingHandleChange(true)
+                                val fixedIdx = if (draggingStart) hi else lo
+                                try {
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull() ?: break
+                                        if (!change.pressed) break
+                                        change.consume()
+                                        val nx = (change.position.x / cw).coerceIn(0f, 1f)
+                                        val ny = ((change.position.y - dirY) / ch).coerceIn(0f, 1f)
+                                        val newIdx = PdfBoxTextExtractor.findNearestWordForHandle(pageWords, nx, ny)
+                                        if (newIdx >= 0) {
+                                            onUpdateSelectionRange(fixedIdx, newIdx)
+                                        }
+                                    }
+                                } finally {
+                                    onDraggingHandleChange(false)
+                                }
+                            }
+                        }
+                )
+            }
         }
     }
+}
+
+private fun DrawScope.drawTeardropHandle(
+    tip: Offset,
+    tiltLeft: Boolean,
+    radiusPx: Float,
+    fillColor: Color,
+    borderColor: Color
+) {
+    val dirX = if (tiltLeft) -0.85f else 0.85f
+    val dirY = 1.35f
+    val len = hypot(dirX, dirY)
+    val center = Offset(tip.x + dirX * radiusPx, tip.y + dirY * radiusPx)
+    val perpX = (-dirY / len) * radiusPx
+    val perpY = (dirX / len) * radiusPx
+
+    val outerTriangle = Path().apply {
+        val outerScale = (radiusPx + 1.5f) / radiusPx
+        moveTo(tip.x, tip.y - 1f)
+        lineTo(center.x + perpX * outerScale, center.y + perpY * outerScale)
+        lineTo(center.x - perpX * outerScale, center.y - perpY * outerScale)
+        close()
+    }
+    drawPath(outerTriangle, color = borderColor)
+    drawCircle(color = borderColor, radius = radiusPx + 1.5f, center = center)
+
+    val innerTriangle = Path().apply {
+        moveTo(tip.x, tip.y)
+        lineTo(center.x + perpX, center.y + perpY)
+        lineTo(center.x - perpX, center.y - perpY)
+        close()
+    }
+    drawPath(innerTriangle, color = fillColor)
+    drawCircle(color = fillColor, radius = radiusPx, center = center)
 }
 
 private fun annotationColors(colorName: String, palette: ZhixuPalette): Pair<Color, Color> = when (colorName) {
