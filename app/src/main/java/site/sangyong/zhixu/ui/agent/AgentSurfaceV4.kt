@@ -77,9 +77,11 @@ import site.sangyong.zhixu.core.theme.ZhixuSerif
 import site.sangyong.zhixu.core.ui.ZhixuHairline
 import site.sangyong.zhixu.core.ui.ZhixuLightButton
 import site.sangyong.zhixu.core.ui.ZhixuPrimaryButton
+import site.sangyong.zhixu.core.util.containsDisallowedUnicodeControl
+import site.sangyong.zhixu.core.util.formatFixed2Trimmed
+import site.sangyong.zhixu.core.util.parseStrictSafeJsonNumber
 import site.sangyong.zhixu.data.model.AGENT_A2UI_CATALOG_V4
 import site.sangyong.zhixu.data.model.AgentWebSourceItem
-import java.math.BigDecimal
 import kotlin.math.floor
 
 data class A2uiTableColumn(
@@ -210,8 +212,6 @@ private val V4_REQUIRED_SECTION_KEYS = setOf("id", "label", "body")
 private val V4_TIMELINE_KEYS = setOf("id", "type", "title", "items")
 private val V4_MILESTONE_KEYS = setOf("id", "year", "title", "summary", "sourceRefs", "representativeWork")
 private val V4_REQUIRED_MILESTONE_KEYS = setOf("id", "year", "title", "summary", "sourceRefs")
-private val MIN_SAFE_INT_BD = BigDecimal("-9007199254740991")
-private val MAX_SAFE_INT_BD = BigDecimal("9007199254740991")
 private const val V4_MAX_SNAPSHOT_BYTES = 16384
 
 private fun isStrictV4Key(value: String): Boolean =
@@ -219,17 +219,8 @@ private fun isStrictV4Key(value: String): Boolean =
         STRICT_V4_KEY_REGEX.matches(value) &&
         value !in FORBIDDEN_V4_KEYS
 
-private fun containsDisallowedMultilineControlChar(text: String): Boolean {
-    var i = 0
-    while (i < text.length) {
-        val cp = text.codePointAt(i)
-        if (cp in 0x00..0x09 || cp in 0x0B..0x1F || cp in 0x7F..0x9F || cp == 0x2028 || cp == 0x2029 || cp in 0xD800..0xDFFF) {
-            return true
-        }
-        i += Character.charCount(cp)
-    }
-    return false
-}
+private fun containsDisallowedMultilineControlChar(text: String): Boolean =
+    containsDisallowedUnicodeControl(text, allowNewline = true)
 
 private fun parseStrictV4String(el: kotlinx.serialization.json.JsonElement?, minLen: Int, maxLen: Int): String? {
     val prim = el as? JsonPrimitive ?: return null
@@ -253,11 +244,7 @@ private fun parseStrictJsonNumber(el: kotlinx.serialization.json.JsonElement?): 
     val prim = el as? JsonPrimitive ?: return null
     if (prim.isString) return null
     if (prim.booleanOrNull != null || prim.content == "null") return null
-    val bd = runCatching { BigDecimal(prim.content) }.getOrNull() ?: return null
-    if (bd < MIN_SAFE_INT_BD || bd > MAX_SAFE_INT_BD) return null
-    val d = bd.toDouble()
-    if (!d.isFinite()) return null
-    return d to prim.content
+    return parseStrictSafeJsonNumber(prim.content)
 }
 
 private fun parseStrictIntInRange(el: kotlinx.serialization.json.JsonElement?, range: IntRange): Int? {
@@ -576,7 +563,7 @@ internal fun formatTableNumber(rawText: String, value: Double): String {
     if (value.isFinite() && floor(value) == value && kotlin.math.abs(value) < 1e12) {
         return value.toLong().toString()
     }
-    return String.format(java.util.Locale.US, "%.2f", value).trimEnd('0').trimEnd('.')
+    return formatFixed2Trimmed(value)
 }
 
 @Composable

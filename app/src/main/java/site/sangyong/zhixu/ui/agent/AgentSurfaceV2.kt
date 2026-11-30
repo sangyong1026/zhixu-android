@@ -83,6 +83,10 @@ import site.sangyong.zhixu.core.theme.LocalZhixuColors
 import site.sangyong.zhixu.core.theme.ZhixuColors
 import site.sangyong.zhixu.core.theme.ZhixuPalette
 import site.sangyong.zhixu.core.theme.ZhixuSerif
+import site.sangyong.zhixu.core.util.containsDisallowedUnicodeControl
+import site.sangyong.zhixu.core.util.formatFixed2Trimmed
+import site.sangyong.zhixu.core.util.formatScientific2
+import site.sangyong.zhixu.core.util.unicodeCodePointLength as kmpUnicodeCodePointLength
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.log10
@@ -164,18 +168,11 @@ data class ChartScale(
     val zeroRatioFromTop: Float
 )
 
-internal fun containsDisallowedControlChar(text: String): Boolean {
-    var i = 0
-    while (i < text.length) {
-        val cp = text.codePointAt(i)
-        if (Character.isISOControl(cp) || cp == 0x2028 || cp == 0x2029) return true
-        i += Character.charCount(cp)
-    }
-    return false
-}
+internal fun containsDisallowedControlChar(text: String): Boolean =
+    containsDisallowedUnicodeControl(text, allowNewline = false)
 
 internal fun unicodeCodePointLength(text: String): Int =
-    text.codePointCount(0, text.length)
+    kmpUnicodeCodePointLength(text)
 
 internal fun parseSubmittedState(dataModel: JsonObject): A2uiSubmittedState? {
     val sub = dataModel["submitted"] as? JsonObject ?: return null
@@ -524,9 +521,9 @@ internal fun computeChartScale(chartType: String, series: List<A2uiChartSeries>)
 internal fun formatChartValue(value: Double, unit: String): String {
     val normalized = if (abs(value) < 1e-12) 0.0 else value
     val numStr = when {
-        abs(normalized) >= 1e6 -> String.format("%.2e", normalized)
+        abs(normalized) >= 1e6 -> formatScientific2(normalized)
         abs(normalized - normalized.roundToInt().toDouble()) < 1e-6 -> normalized.roundToInt().toString()
-        else -> String.format("%.2f", normalized).trimEnd('0').trimEnd('.')
+        else -> formatFixed2Trimmed(normalized)
     }
     return if (unit.isNotBlank()) "$numStr$unit" else numStr
 }

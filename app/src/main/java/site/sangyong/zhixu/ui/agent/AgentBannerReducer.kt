@@ -1,5 +1,6 @@
 package site.sangyong.zhixu.ui.agent
 
+import site.sangyong.zhixu.core.util.currentEpochMillis
 import site.sangyong.zhixu.data.model.AgentConversationSummary
 import site.sangyong.zhixu.data.model.AgentOutputParser
 import site.sangyong.zhixu.data.model.AgentTaskDto
@@ -57,7 +58,7 @@ internal object AgentBannerReducer {
     fun buildBanner(
         task: AgentTaskDto,
         previous: RunningAgentBanner? = null,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = currentEpochMillis()
     ): RunningAgentBanner? {
         val status = classifyStatus(task.state) ?: return null
         val convId = task.conversationId.ifBlank { task.id }
@@ -115,7 +116,7 @@ internal object AgentBannerReducer {
         isAgentScreenVisible: Boolean,
         activeConversationId: String?,
         hasBackgroundWatcher: Boolean,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = currentEpochMillis()
     ): RunningAgentBanner? {
         if (task.state == "running") {
             return buildBanner(task, currentBanner, nowMs)
@@ -149,7 +150,7 @@ internal object AgentBannerReducer {
         conversations: List<AgentConversationSummary>,
         isAgentScreenVisible: Boolean,
         activeConversationId: String?,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = currentEpochMillis()
     ): RunningAgentBanner? {
         val banner = currentBanner ?: return null
         val matched = conversations.firstOrNull {
