@@ -13,6 +13,8 @@ import android.view.ContextThemeWrapper
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,6 +31,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
@@ -277,13 +280,13 @@ fun JetpackNativePdfView(
     }
 
     AndroidView(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().clipToBounds(),
         factory = { ctx ->
             val themedCtx = ContextThemeWrapper(
                 ctx,
                 com.google.android.material.R.style.Theme_Material3_DayNight_NoActionBar
             )
-            PdfView(themedCtx).apply {
+            val pdfView = PdfView(themedCtx).apply {
                 minZoom = 0.5f
                 maxZoom = 4.0f
                 forcedFastScrollVisibility = false
@@ -387,8 +390,20 @@ fun JetpackNativePdfView(
                 }
                 pdfViewRef = this
             }
+            FrameLayout(themedCtx).apply {
+                clipChildren = true
+                clipToPadding = true
+                addView(
+                    pdfView,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                )
+            }
         },
-        update = { view ->
+        update = { container ->
+            val view = container.getChildAt(0) as PdfView
             pdfViewRef = view
             view.setBackgroundColor(PdfColorFilterUtils.pageSurfaceColor(effectiveFilter).toArgb())
             val matrixValues = PdfColorFilterUtils.colorMatrixValues(effectiveFilter)
@@ -418,8 +433,9 @@ fun JetpackNativePdfView(
                 }
             }
         },
-        onRelease = { view ->
-            view.pdfDocument = null
+        onRelease = { container ->
+            val view = container.getChildAt(0) as? PdfView
+            view?.pdfDocument = null
             if (pdfViewRef === view) pdfViewRef = null
         }
     )

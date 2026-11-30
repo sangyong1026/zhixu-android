@@ -68,6 +68,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -255,7 +256,6 @@ fun PaperReaderScreen(
             .fillMaxSize()
             .background(ZhixuColors.PaperBg)
             .statusBarsPadding()
-            .navigationBarsPadding()
     ) {
         // 1. Compact Top Bar (48dp)
         Row(
@@ -499,6 +499,7 @@ fun PaperReaderScreen(
                 .weight(1f)
                 .fillMaxWidth()
                 .background(ZhixuColors.CanvasBg)
+                .clipToBounds()
                 .onGloballyPositioned { viewportCoords = it }
         ) {
             val viewportWidthPx = with(density) { maxWidth.toPx() }.roundToInt().coerceAtLeast(360)
@@ -1043,6 +1044,7 @@ fun PaperReaderScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(ZhixuColors.PanelBg)
+                .navigationBarsPadding()
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween

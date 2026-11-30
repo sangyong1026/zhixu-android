@@ -225,7 +225,6 @@ fun SpeakerScreen(
             .fillMaxSize()
             .background(ZhixuColors.PaperBg)
             .statusBarsPadding()
-            .navigationBarsPadding()
     ) {
         // 1. Compact Top Bar (52dp, mathematically centered title + icon-only controls)
         Box(
@@ -861,6 +860,7 @@ fun SpeakerScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(ZhixuColors.PanelBg)
+                .navigationBarsPadding()
                 .padding(horizontal = 10.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween

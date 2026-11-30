@@ -48,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -130,7 +131,6 @@ fun DeckPreviewScreen(
             .fillMaxSize()
             .background(ZhixuColors.PaperBg)
             .statusBarsPadding()
-            .navigationBarsPadding()
     ) {
         Row(
             modifier = Modifier
@@ -178,6 +178,7 @@ fun DeckPreviewScreen(
                 .weight(1f)
                 .fillMaxWidth()
                 .background(ZhixuColors.CanvasBg)
+                .clipToBounds()
         ) {
             val widthPx = with(density) { maxWidth.toPx() }.roundToInt().coerceAtLeast(360)
 
@@ -352,6 +353,7 @@ fun DeckPreviewScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(ZhixuColors.PanelBg)
+                .navigationBarsPadding()
                 .padding(horizontal = 10.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
