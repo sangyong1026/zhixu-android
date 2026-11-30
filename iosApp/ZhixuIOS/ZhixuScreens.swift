@@ -2051,21 +2051,6 @@ struct ZhixuAgentView: View {
 
                                     if isDeleting {
                                         ProgressView().scaleEffect(0.8)
-                                    } else {
-                                        Button(role: .destructive) {
-                                            pendingDeleteConv = AgentDeleteTarget(
-                                                conversationId: targetConvId,
-                                                title: displayTitle
-                                            )
-                                        } label: {
-                                            Image(systemName: "trash")
-                                                .font(.system(size: 14))
-                                                .foregroundStyle(Color.zhixuInkMuted)
-                                                .frame(width: 32, height: 32)
-                                                .contentShape(Circle())
-                                        }
-                                        .buttonStyle(.plain)
-                                        .accessibilityLabel("删除对话")
                                     }
                                 }
                                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
