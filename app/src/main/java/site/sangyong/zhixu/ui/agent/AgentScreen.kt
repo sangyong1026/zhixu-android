@@ -1191,7 +1191,8 @@ private fun HistoryTurnBlock(
             val needsTimelineWebSources = remember(surfaces) {
                 timelineHasExternalSourceRefs(surfaces)
             }
-            val mayHaveWebSources = turn.webSourceCount == null || turn.webSourceCount > 0
+            val webCountNullable = turn.webSourceCount
+            val mayHaveWebSources = webCountNullable == null || webCountNullable > 0
             LaunchedEffect(turn.id, needsTimelineWebSources, hasCachedWebSources, mayHaveWebSources) {
                 if (needsTimelineWebSources && !hasCachedWebSources && mayHaveWebSources) {
                     onEnsureWebSources()
@@ -1345,8 +1346,8 @@ private fun ActiveTaskTurnBlock(
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Text(block.message, fontSize = 12.5.sp, color = ZhixuColors.CinnabarRed)
-                                if (!block.notice.isNullOrBlank()) {
-                                    Text(block.notice, fontSize = 11.5.sp, color = ZhixuColors.InkMuted)
+                                block.notice?.takeIf { it.isNotBlank() }?.let { noticeText ->
+                                    Text(noticeText, fontSize = 11.5.sp, color = ZhixuColors.InkMuted)
                                 }
                                 if (block.canRetry) {
                                     ZhixuPrimaryButton(
@@ -1816,7 +1817,7 @@ private fun ArtifactsSection(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = file.preview,
+                                    text = file.preview.orEmpty(),
                                     fontSize = 12.sp,
                                     lineHeight = 17.sp,
                                     color = ZhixuColors.InkPrimary,

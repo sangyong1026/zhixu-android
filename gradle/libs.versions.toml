@@ -1,0 +1,49 @@
+[versions]
+agp = "8.7.3"
+kotlin = "2.0.21"
+composeMultiplatform = "1.7.3"
+composeBom = "2024.10.01"
+coroutines = "1.9.0"
+serializationJson = "1.7.3"
+ktor = "3.0.3"
+lucide = "1.1.0"
+telephoto = "0.14.0"
+jlatexmath = "0.2.0"
+pdfboxAndroid = "2.0.27.0"
+coil = "2.7.0"
+okhttp = "4.12.0"
+retrofit = "2.11.0"
+datastore = "1.1.1"
+googleServices = "4.4.2"
+firebaseBom = "33.7.0"
+coreKtx = "1.15.0"
+activityCompose = "1.9.3"
+lifecycle = "2.8.7"
+navigationCompose = "2.8.4"
+junit = "4.13.2"
+
+[libraries]
+kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
+kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
+kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serializationJson" }
+
+ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
+ktor-client-content-negotiation = { module = "io.ktor:ktor-client-content-negotiation", version.ref = "ktor" }
+ktor-serialization-kotlinx-json = { module = "io.ktor:ktor-serialization-kotlinx-json", version.ref = "ktor" }
+ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }
+ktor-client-darwin = { module = "io.ktor:ktor-client-darwin", version.ref = "ktor" }
+
+icons-lucide = { module = "com.composables:icons-lucide", version.ref = "lucide" }
+telephoto-zoomable-android = { module = "me.saket.telephoto:zoomable-android", version.ref = "telephoto" }
+jlatexmath-android = { module = "ru.noties:jlatexmath-android", version.ref = "jlatexmath" }
+androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
+
+[plugins]
+androidApplication = { id = "com.android.application", version.ref = "agp" }
+androidLibrary = { id = "com.android.library", version.ref = "agp" }
+kotlinAndroid = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
+kotlinMultiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
+kotlinCompose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+kotlinSerialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
+composeMultiplatform = { id = "org.jetbrains.compose", version.ref = "composeMultiplatform" }
+googleServices = { id = "com.google.gms.google-services", version.ref = "googleServices" }

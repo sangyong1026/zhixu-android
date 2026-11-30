@@ -5,6 +5,8 @@
 /.idea/
 /build/
 /app/build/
+/shared/build/
+**/build/
 .DS_Store
 captures/
 *.apk

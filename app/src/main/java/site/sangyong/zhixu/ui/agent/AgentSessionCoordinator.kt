@@ -69,12 +69,6 @@ data class SelectedAnnotationChip(
         get() = "${paperTitle.take(12)} · 第${page}页批注"
 }
 
-data class SelectedUiContextChip(
-    val payload: AgentUiContextPayload,
-    val label: String,
-    val defaultPrompt: String? = null
-)
-
 data class AgentUiState(
     val aiEnabled: Boolean = true,
     val conversations: List<AgentConversationSummary> = emptyList(),
@@ -334,8 +328,9 @@ class AgentSessionCoordinator(
         val current = _uiState.value
         if (!current.uiContextAvailable) return
         pendingOperationId = null
-        val nextText = if (current.composerText.isBlank() && !chip.defaultPrompt.isNullOrBlank()) {
-            chip.defaultPrompt
+        val defaultPrompt = chip.defaultPrompt
+        val nextText = if (current.composerText.isBlank() && !defaultPrompt.isNullOrBlank()) {
+            defaultPrompt
         } else {
             current.composerText
         }

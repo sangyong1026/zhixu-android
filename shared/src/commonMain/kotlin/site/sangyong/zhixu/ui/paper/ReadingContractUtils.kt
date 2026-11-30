@@ -65,7 +65,8 @@ object ReadingContractUtils {
             } else {
                 annotations
                     .groupBy { it.page }
-                    .toSortedMap()
+                    .entries
+                    .sortedBy { it.key }
                     .forEach { (page, items) ->
                         appendLine("## 第 $page 页")
                         appendLine()
@@ -93,4 +94,10 @@ object ReadingContractUtils {
             }
         }.trimEnd()
     }
+}
+
+fun colorLabel(colorName: String): String = when (colorName) {
+    "blue" -> "天青蓝"
+    "rose" -> "绯红"
+    else -> "琥珀黄"
 }

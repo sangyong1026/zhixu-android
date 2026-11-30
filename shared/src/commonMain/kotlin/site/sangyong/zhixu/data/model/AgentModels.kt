@@ -18,6 +18,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import site.sangyong.zhixu.core.util.containsDisallowedUnicodeControl
+import site.sangyong.zhixu.core.util.extractUrlHost
 import kotlin.math.roundToInt
 
 @Serializable
@@ -342,7 +344,7 @@ data class AgentWebSourceItem(
     val retrievedAt: Double
 ) {
     val host: String
-        get() = runCatching { java.net.URI(url).host ?: url }.getOrDefault(url)
+        get() = extractUrlHost(url)
 }
 
 data class AgentOutlinePageItem(
@@ -455,17 +457,8 @@ object AgentUiContextValidator {
     private val DATA_TABLE_KEYS = setOf("source_task_id", "surface_id", "component_id", "kind", "row_ids")
     private val FLOWCHART_KEYS = setOf("source_task_id", "surface_id", "component_id", "kind", "node_id")
 
-    private fun containsControlChars(value: String): Boolean {
-        var i = 0
-        while (i < value.length) {
-            val cp = value.codePointAt(i)
-            if (cp in 0x00..0x1F || cp in 0x7F..0x9F || cp == 0x2028 || cp == 0x2029 || cp in 0xD800..0xDFFF) {
-                return true
-            }
-            i += Character.charCount(cp)
-        }
-        return false
-    }
+    private fun containsControlChars(value: String): Boolean =
+        containsDisallowedUnicodeControl(value, allowNewline = false)
 
     private fun isValidTaskId(value: String): Boolean = !containsControlChars(value) && TASK_ID_REGEX.matches(value)
     private fun isValidSurfaceId(value: String): Boolean = !containsControlChars(value) && SURFACE_ID_REGEX.matches(value)

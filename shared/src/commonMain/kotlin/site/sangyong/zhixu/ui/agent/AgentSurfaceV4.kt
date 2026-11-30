@@ -1,7 +1,5 @@
 package site.sangyong.zhixu.ui.agent
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -38,10 +36,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -71,15 +67,20 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import site.sangyong.zhixu.core.platform.VisualCardFullscreenDialog
+import site.sangyong.zhixu.core.platform.rememberPlatformUrlOpener
+import site.sangyong.zhixu.core.platform.rememberVisualPngSharer
 import site.sangyong.zhixu.core.theme.LocalZhixuColors
 import site.sangyong.zhixu.core.theme.ZhixuColors
 import site.sangyong.zhixu.core.theme.ZhixuSerif
 import site.sangyong.zhixu.core.ui.ZhixuHairline
 import site.sangyong.zhixu.core.ui.ZhixuLightButton
 import site.sangyong.zhixu.core.ui.ZhixuPrimaryButton
+import site.sangyong.zhixu.core.util.containsDisallowedUnicodeControl
+import site.sangyong.zhixu.core.util.formatFixed2Trimmed
+import site.sangyong.zhixu.core.util.parseStrictSafeJsonNumber
 import site.sangyong.zhixu.data.model.AGENT_A2UI_CATALOG_V4
 import site.sangyong.zhixu.data.model.AgentWebSourceItem
-import java.math.BigDecimal
 import kotlin.math.floor
 
 data class A2uiTableColumn(
@@ -146,13 +147,13 @@ data class A2uiTimelineSpec(
     val items: List<A2uiTimelineMilestone>
 ) : A2uiV4ComponentSpec
 
-internal data class TimelineSourceBadge(
+data class TimelineSourceBadge(
     val refId: String,
     val label: String,
     val url: String? = null
 )
 
-internal fun resolveTimelineSourceBadges(
+fun resolveTimelineSourceBadges(
     sourceRefs: List<String>,
     webSourcesById: Map<String, AgentWebSourceItem>
 ): List<TimelineSourceBadge> {
@@ -179,7 +180,7 @@ internal fun resolveTimelineSourceBadges(
     }
 }
 
-internal fun timelineHasExternalSourceRefs(
+fun timelineHasExternalSourceRefs(
     surfaces: List<AgentSurfaceBlock.DeclarativeSurface>
 ): Boolean = surfaces.any { surface ->
     surface.components.any { node ->
@@ -210,8 +211,6 @@ private val V4_REQUIRED_SECTION_KEYS = setOf("id", "label", "body")
 private val V4_TIMELINE_KEYS = setOf("id", "type", "title", "items")
 private val V4_MILESTONE_KEYS = setOf("id", "year", "title", "summary", "sourceRefs", "representativeWork")
 private val V4_REQUIRED_MILESTONE_KEYS = setOf("id", "year", "title", "summary", "sourceRefs")
-private val MIN_SAFE_INT_BD = BigDecimal("-9007199254740991")
-private val MAX_SAFE_INT_BD = BigDecimal("9007199254740991")
 private const val V4_MAX_SNAPSHOT_BYTES = 16384
 
 private fun isStrictV4Key(value: String): Boolean =
@@ -219,17 +218,8 @@ private fun isStrictV4Key(value: String): Boolean =
         STRICT_V4_KEY_REGEX.matches(value) &&
         value !in FORBIDDEN_V4_KEYS
 
-private fun containsDisallowedMultilineControlChar(text: String): Boolean {
-    var i = 0
-    while (i < text.length) {
-        val cp = text.codePointAt(i)
-        if (cp in 0x00..0x09 || cp in 0x0B..0x1F || cp in 0x7F..0x9F || cp == 0x2028 || cp == 0x2029 || cp in 0xD800..0xDFFF) {
-            return true
-        }
-        i += Character.charCount(cp)
-    }
-    return false
-}
+private fun containsDisallowedMultilineControlChar(text: String): Boolean =
+    containsDisallowedUnicodeControl(text, allowNewline = true)
 
 private fun parseStrictV4String(el: kotlinx.serialization.json.JsonElement?, minLen: Int, maxLen: Int): String? {
     val prim = el as? JsonPrimitive ?: return null
@@ -253,11 +243,7 @@ private fun parseStrictJsonNumber(el: kotlinx.serialization.json.JsonElement?): 
     val prim = el as? JsonPrimitive ?: return null
     if (prim.isString) return null
     if (prim.booleanOrNull != null || prim.content == "null") return null
-    val bd = runCatching { BigDecimal(prim.content) }.getOrNull() ?: return null
-    if (bd < MIN_SAFE_INT_BD || bd > MAX_SAFE_INT_BD) return null
-    val d = bd.toDouble()
-    if (!d.isFinite()) return null
-    return d to prim.content
+    return parseStrictSafeJsonNumber(prim.content)
 }
 
 private fun parseStrictIntInRange(el: kotlinx.serialization.json.JsonElement?, range: IntRange): Int? {
@@ -270,7 +256,7 @@ private fun parseStrictIntInRange(el: kotlinx.serialization.json.JsonElement?, r
 /**
  * Validates any complete zhixu.paper.v4 research surface snapshot per catalog.v4.json.
  */
-internal fun validateV4ResearchSnapshot(surfaceObj: JsonObject): A2uiV4ComponentSpec? {
+fun validateV4ResearchSnapshot(surfaceObj: JsonObject): A2uiV4ComponentSpec? {
     val encodedBytes = runCatching {
         Json.encodeToString(JsonObject.serializer(), surfaceObj).encodeToByteArray().size
     }.getOrNull() ?: return null
@@ -303,10 +289,10 @@ internal fun validateV4ResearchSnapshot(surfaceObj: JsonObject): A2uiV4Component
     }
 }
 
-internal fun validateV4DataTableSnapshot(surfaceObj: JsonObject): A2uiDataTableSpec? =
+fun validateV4DataTableSnapshot(surfaceObj: JsonObject): A2uiDataTableSpec? =
     validateV4ResearchSnapshot(surfaceObj) as? A2uiDataTableSpec
 
-internal fun parseAndValidateSectionGroupSpec(
+fun parseAndValidateSectionGroupSpec(
     obj: JsonObject,
     expectedType: String
 ): A2uiSectionGroupSpec? {
@@ -359,7 +345,7 @@ internal fun parseAndValidateSectionGroupSpec(
     )
 }
 
-internal fun parseAndValidateTimelineSpec(obj: JsonObject): A2uiTimelineSpec? {
+fun parseAndValidateTimelineSpec(obj: JsonObject): A2uiTimelineSpec? {
     if (obj.keys != V4_TIMELINE_KEYS) return null
     val compId = (obj["id"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull ?: return null
     if (!isStrictComponentId(compId)) return null
@@ -419,7 +405,7 @@ internal fun parseAndValidateTimelineSpec(obj: JsonObject): A2uiTimelineSpec? {
     )
 }
 
-internal fun parseAndValidateDataTableSpec(obj: JsonObject): A2uiDataTableSpec? {
+fun parseAndValidateDataTableSpec(obj: JsonObject): A2uiDataTableSpec? {
     if (!obj.keys.containsAll(V4_REQUIRED_TABLE_KEYS) || !V4_TABLE_KEYS.containsAll(obj.keys)) return null
     val compId = (obj["id"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull ?: return null
     if (!isStrictComponentId(compId)) return null
@@ -518,7 +504,7 @@ internal fun parseAndValidateDataTableSpec(obj: JsonObject): A2uiDataTableSpec? 
     )
 }
 
-internal fun sortDataTableRows(
+fun sortDataTableRows(
     spec: A2uiDataTableSpec,
     sort: A2uiTableSortSpec?
 ): List<A2uiTableRow> {
@@ -550,7 +536,7 @@ internal fun sortDataTableRows(
         .map { it.value }
 }
 
-internal fun computeBestCellMap(spec: A2uiDataTableSpec): Map<String, Set<String>> {
+fun computeBestCellMap(spec: A2uiDataTableSpec): Map<String, Set<String>> {
     val result = linkedMapOf<String, Set<String>>()
     spec.columns.forEach { col ->
         if (!col.numeric || (col.highlightBest != "max" && col.highlightBest != "min")) return@forEach
@@ -569,18 +555,18 @@ internal fun computeBestCellMap(spec: A2uiDataTableSpec): Map<String, Set<String
     return result
 }
 
-internal fun formatTableNumber(rawText: String, value: Double): String {
+fun formatTableNumber(rawText: String, value: Double): String {
     if (rawText.isNotBlank() && !rawText.contains('e', ignoreCase = true)) {
         return rawText
     }
     if (value.isFinite() && floor(value) == value && kotlin.math.abs(value) < 1e12) {
         return value.toLong().toString()
     }
-    return String.format(java.util.Locale.US, "%.2f", value).trimEnd('0').trimEnd('.')
+    return formatFixed2Trimmed(value)
 }
 
 @Composable
-internal fun RenderNativeDataTableCard(
+fun RenderNativeDataTableCard(
     spec: A2uiDataTableSpec,
     canFollowUp: Boolean = false,
     onFollowUpRows: ((rowIds: List<String>, previewLabel: String) -> Unit)? = null
@@ -598,7 +584,7 @@ internal fun RenderNativeDataTableCard(
 
     val palette = LocalZhixuColors.current
     val density = LocalDensity.current
-    val context = LocalContext.current
+    val shareVisualPng = rememberVisualPngSharer()
     val scope = rememberCoroutineScope()
     val captureLayer = rememberGraphicsLayer()
 
@@ -614,14 +600,13 @@ internal fun RenderNativeDataTableCard(
         isExporting = true
         scope.launch {
             runCatching {
-                val bmp = captureLayer.toImageBitmap().asAndroidBitmap()
-                saveAndShareVisualPng(
-                    context = context,
-                    title = spec.title,
-                    subtitle = exportSubtitle,
-                    rawBitmap = bmp,
-                    density = density.density,
-                    isDark = palette.isDark
+                val img = captureLayer.toImageBitmap()
+                shareVisualPng(
+                    spec.title,
+                    exportSubtitle,
+                    img,
+                    density.density,
+                    palette.isDark
                 )
             }
             isExporting = false
@@ -1003,7 +988,7 @@ private fun SectionPointsList(points: List<String>) {
 }
 
 @Composable
-internal fun RenderNativeTabsCard(spec: A2uiSectionGroupSpec) {
+fun RenderNativeTabsCard(spec: A2uiSectionGroupSpec) {
     var activeTabId by remember(spec) {
         mutableStateOf(spec.initialItemId ?: spec.items.firstOrNull()?.id.orEmpty())
     }
@@ -1086,7 +1071,7 @@ internal fun RenderNativeTabsCard(spec: A2uiSectionGroupSpec) {
 }
 
 @Composable
-internal fun RenderNativeAccordionCard(spec: A2uiSectionGroupSpec) {
+fun RenderNativeAccordionCard(spec: A2uiSectionGroupSpec) {
     var expandedIds by remember(spec) {
         mutableStateOf(setOfNotNull(spec.initialItemId))
     }
@@ -1192,12 +1177,12 @@ internal fun RenderNativeAccordionCard(spec: A2uiSectionGroupSpec) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun RenderNativeTimelineCard(
+fun RenderNativeTimelineCard(
     spec: A2uiTimelineSpec,
     webSources: List<AgentWebSourceItem> = emptyList(),
     onOpenUrl: ((String) -> Unit)? = null
 ) {
-    val context = LocalContext.current
+    val openPlatformUrl = rememberPlatformUrlOpener()
     val webSourcesById = remember(webSources) {
         webSources.associateBy { it.id }
     }
@@ -1310,11 +1295,7 @@ internal fun RenderNativeTimelineCard(
                                                                 if (onOpenUrl != null) {
                                                                     onOpenUrl(url)
                                                                 } else {
-                                                                    runCatching {
-                                                                        context.startActivity(
-                                                                            Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                                                                        )
-                                                                    }
+                                                                    openPlatformUrl(url)
                                                                 }
                                                             }
                                                         }

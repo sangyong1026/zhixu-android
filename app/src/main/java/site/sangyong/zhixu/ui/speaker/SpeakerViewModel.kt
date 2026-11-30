@@ -71,11 +71,12 @@ class SpeakerViewModel(
         inFlight = true
         try {
             val current = _state.value
-            if (current.notes == null) {
+            val currentNotes = current.notes
+            if (currentNotes == null) {
                 loadNotesAndSyncPdf()
             } else {
                 val liveStatus = repo.getSpeakerStatus(sid)
-                if (liveStatus.sourcesRevision != current.notes.sourcesRevision) {
+                if (liveStatus.sourcesRevision != currentNotes.sourcesRevision) {
                     loadNotesAndSyncPdf()
                 } else {
                     _state.value = SpeakerStateMachine.onStatusPoll(current, liveStatus)
