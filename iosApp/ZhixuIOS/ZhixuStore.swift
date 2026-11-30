@@ -42,6 +42,12 @@ final class ZhixuStore: ObservableObject {
         role: "",
         serverOrigin: ""
     )
+    @Published var presentationsState: IosPresentationsState = IosPresentationsState(
+        isLoading: true,
+        isRefreshing: false,
+        items: [],
+        error: nil
+    )
     @Published var agentState: AgentUiState = AgentUiState(
         aiEnabled: true,
         conversations: [],
@@ -106,6 +112,9 @@ final class ZhixuStore: ObservableObject {
         })
         streams.append(b.observeAgentState { [weak self] value in
             Task { @MainActor in self?.agentState = value }
+        })
+        streams.append(b.observePresentationsState { [weak self] value in
+            Task { @MainActor in self?.presentationsState = value }
         })
 
         b.checkSessionAsync { [weak self] authenticated in

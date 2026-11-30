@@ -131,27 +131,100 @@ struct ZhixuSectionLabel: View {
     }
 }
 
+/// Authentic official Zhixu vector brand mark ported 1:1 from reader-logo.svg / ic_launcher_zhixu.xml.
 struct ZhixuBrandBadge: View {
-    var size: CGFloat = 34
+    var width: CGFloat = 30
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var height: CGFloat { width * (704.0 / 1092.0) }
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
-                .fill(Color.zhixuSheetWhite)
-                .overlay(
-                    RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
-                        .stroke(Color.zhixuHairline, lineWidth: 0.8)
-                )
-            HStack(spacing: -2) {
-                Text("Z")
-                    .font(.zhixuSerif(size * 0.52, weight: .bold))
-                    .foregroundStyle(Color.zhixuInkPrimary)
-                Text("X")
-                    .font(.zhixuSerif(size * 0.52, weight: .bold))
-                    .foregroundStyle(Color.zhixuCinnabar)
-            }
+        Canvas { ctx, size in
+            let sx = size.width / 1092.0
+            let sy = size.height / 704.0
+            ctx.scaleBy(x: sx, y: sy)
+            ctx.translateBy(x: -88.0, y: -272.0)
+
+            let inkColor = colorScheme == .dark ? Color(hex: 0xFFFDF8) : Color(hex: 0x181818)
+            let redColor = Color(hex: 0xD93845)
+
+            // Upper ink glyph (even-odd)
+            var p1 = Path()
+            p1.move(to: CGPoint(x: 207, y: 282))
+            p1.addLine(to: CGPoint(x: 665, y: 282))
+            p1.addQuadCurve(to: CGPoint(x: 688, y: 294), control: CGPoint(x: 678, y: 282))
+            p1.addLine(to: CGPoint(x: 811, y: 419))
+            p1.addQuadCurve(to: CGPoint(x: 810, y: 470), control: CGPoint(x: 837, y: 445))
+            p1.addLine(to: CGPoint(x: 716, y: 561))
+            p1.addLine(to: CGPoint(x: 659, y: 506))
+            p1.addQuadCurve(to: CGPoint(x: 632, y: 494), control: CGPoint(x: 648, y: 494))
+            p1.addLine(to: CGPoint(x: 206, y: 494))
+            p1.addCurve(to: CGPoint(x: 98, y: 393), control1: CGPoint(x: 146, y: 494), control2: CGPoint(x: 98, y: 450))
+            p1.addCurve(to: CGPoint(x: 207, y: 282), control1: CGPoint(x: 98, y: 336), control2: CGPoint(x: 146, y: 282))
+            p1.closeSubpath()
+            // Inner triangle cutout 1
+            p1.move(to: CGPoint(x: 671, y: 302))
+            p1.addLine(to: CGPoint(x: 671, y: 419))
+            p1.addQuadCurve(to: CGPoint(x: 679, y: 427), control: CGPoint(x: 671, y: 427))
+            p1.addLine(to: CGPoint(x: 795, y: 427))
+            p1.closeSubpath()
+            ctx.fill(p1, with: .color(inkColor), style: FillStyle(eoFill: true))
+
+            // Lower ink glyph (even-odd)
+            var p2 = Path()
+            p2.move(to: CGPoint(x: 410, y: 516))
+            p2.addLine(to: CGPoint(x: 550, y: 516))
+            p2.addQuadCurve(to: CGPoint(x: 572, y: 526), control: CGPoint(x: 562, y: 516))
+            p2.addLine(to: CGPoint(x: 616, y: 570))
+            p2.addLine(to: CGPoint(x: 374, y: 773))
+            p2.addLine(to: CGPoint(x: 730, y: 773))
+            p2.addQuadCurve(to: CGPoint(x: 754, y: 784), control: CGPoint(x: 743, y: 773))
+            p2.addLine(to: CGPoint(x: 854, y: 889))
+            p2.addCurve(to: CGPoint(x: 811, y: 966), control1: CGPoint(x: 885, y: 921), control2: CGPoint(x: 855, y: 966))
+            p2.addLine(to: CGPoint(x: 177, y: 966))
+            p2.addCurve(to: CGPoint(x: 121, y: 911), control1: CGPoint(x: 144, y: 966), control2: CGPoint(x: 121, y: 944))
+            p2.addLine(to: CGPoint(x: 121, y: 783))
+            p2.addQuadCurve(to: CGPoint(x: 142, y: 739), control: CGPoint(x: 121, y: 757))
+            p2.closeSubpath()
+            // Inner triangle cutout 2
+            p2.move(to: CGPoint(x: 738, y: 793))
+            p2.addLine(to: CGPoint(x: 738, y: 902))
+            p2.addQuadCurve(to: CGPoint(x: 746, y: 910), control: CGPoint(x: 738, y: 910))
+            p2.addLine(to: CGPoint(x: 851, y: 910))
+            p2.closeSubpath()
+            ctx.fill(p2, with: .color(inkColor), style: FillStyle(eoFill: true))
+
+            // Cinnabar red strokes (3 pieces)
+            var r1 = Path()
+            r1.move(to: CGPoint(x: 827, y: 527))
+            r1.addLine(to: CGPoint(x: 966, y: 399))
+            r1.addQuadCurve(to: CGPoint(x: 990, y: 390), control: CGPoint(x: 976, y: 390))
+            r1.addLine(to: CGPoint(x: 1143, y: 390))
+            r1.addCurve(to: CGPoint(x: 1159, y: 435), control1: CGPoint(x: 1168, y: 390), control2: CGPoint(x: 1179, y: 417))
+            r1.addLine(to: CGPoint(x: 940, y: 632))
+            r1.closeSubpath()
+            ctx.fill(r1, with: .color(redColor))
+
+            var r2 = Path()
+            r2.move(to: CGPoint(x: 706, y: 604))
+            r2.addLine(to: CGPoint(x: 794, y: 523))
+            r2.addLine(to: CGPoint(x: 1137, y: 840))
+            r2.addCurve(to: CGPoint(x: 1127, y: 884), control1: CGPoint(x: 1155, y: 856), control2: CGPoint(x: 1148, y: 884))
+            r2.addLine(to: CGPoint(x: 997, y: 884))
+            r2.addQuadCurve(to: CGPoint(x: 975, y: 874), control: CGPoint(x: 985, y: 884))
+            r2.closeSubpath()
+            ctx.fill(r2, with: .color(redColor))
+
+            var r3 = Path()
+            r3.move(to: CGPoint(x: 537, y: 752))
+            r3.addLine(to: CGPoint(x: 691, y: 617))
+            r3.addLine(to: CGPoint(x: 783, y: 710))
+            r3.addLine(to: CGPoint(x: 744, y: 745))
+            r3.addQuadCurve(to: CGPoint(x: 727, y: 752), control: CGPoint(x: 737, y: 752))
+            r3.closeSubpath()
+            ctx.fill(r3, with: .color(redColor))
         }
-        .frame(width: size, height: size)
-        .shadow(color: Color.black.opacity(0.06), radius: 4, x: 0, y: 1)
+        .frame(width: width, height: height)
+        .accessibilityLabel("知序标志")
     }
 }

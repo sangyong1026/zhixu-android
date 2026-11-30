@@ -11,6 +11,8 @@ import io.ktor.client.plugins.cookies.HttpCookies
 import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.delete
+import io.ktor.client.request.forms.formData
+import io.ktor.client.request.forms.submitFormWithBinaryData
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
@@ -22,6 +24,7 @@ import io.ktor.client.statement.bodyAsBytes
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
+import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
@@ -38,6 +41,7 @@ import site.sangyong.zhixu.data.model.AgentCapabilitiesResponse
 import site.sangyong.zhixu.data.model.AgentConversationDetailResponse
 import site.sangyong.zhixu.data.model.AgentConversationsResponse
 import site.sangyong.zhixu.data.model.AgentDeleteResponse
+import site.sangyong.zhixu.data.model.AgentFileDto
 import site.sangyong.zhixu.data.model.AgentFilesResponse
 import site.sangyong.zhixu.data.model.AgentRetryRequest
 import site.sangyong.zhixu.data.model.AgentSseEvent
@@ -50,12 +54,14 @@ import site.sangyong.zhixu.data.model.DeleteCategoryResponse
 import site.sangyong.zhixu.data.model.LiteratureResponse
 import site.sangyong.zhixu.data.model.LoginRequest
 import site.sangyong.zhixu.data.model.LoginResponse
+import site.sangyong.zhixu.data.model.MaterialDto
 import site.sangyong.zhixu.data.model.OkResponse
 import site.sangyong.zhixu.data.model.ReadingOverviewResponse
 import site.sangyong.zhixu.data.model.ReorderCategoriesRequest
 import site.sangyong.zhixu.data.model.SessionResponse
 import site.sangyong.zhixu.data.model.SpeakerNotesResponse
 import site.sangyong.zhixu.data.model.SpeakerStatusResponse
+import site.sangyong.zhixu.data.model.StudioResponse
 import site.sangyong.zhixu.data.repository.ParsedApiError
 
 class ZhixuHttpException(
@@ -255,6 +261,32 @@ class ZhixuKtorClient(
 
     suspend fun getAgentFiles(): AgentFilesResponse =
         httpClient.get(resolveUrl("/api/agent/files")).body()
+
+    suspend fun uploadAgentFile(bytes: ByteArray, displayFileName: String, mimeType: String?): AgentFileDto {
+        val safeName = displayFileName.replace("/", "_").replace("\\", "_").take(160).ifBlank { "upload.bin" }
+        val resolvedMime = mimeType?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
+        return httpClient.submitFormWithBinaryData(
+            url = resolveUrl("/api/agent/files"),
+            formData = formData {
+                append(
+                    key = "file",
+                    value = bytes,
+                    headers = Headers.build {
+                        append(HttpHeaders.ContentType, resolvedMime)
+                        append(HttpHeaders.ContentDisposition, "filename=\"$safeName\"")
+                    }
+                )
+            }
+        ) {
+            applyWriteHeaders()
+        }.body()
+    }
+
+    suspend fun getMaterials(): List<MaterialDto> =
+        httpClient.get(resolveUrl("/api/materials")).body()
+
+    suspend fun getStudio(): StudioResponse =
+        httpClient.get(resolveUrl("/api/studio")).body()
 
     suspend fun deleteAgentFile(fileId: String): AgentDeleteResponse =
         httpClient.delete(resolveUrl("/api/agent/files/$fileId")) {

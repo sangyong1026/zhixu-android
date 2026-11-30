@@ -32,7 +32,9 @@ import platform.Foundation.NSURL
 import platform.Foundation.NSUserDefaults
 import platform.Foundation.NSUserDomainMask
 import platform.Foundation.dataWithBytes
+import platform.Foundation.dataWithContentsOfFile
 import platform.Foundation.writeToFile
+import platform.posix.memcpy
 import site.sangyong.zhixu.core.util.currentEpochMillis
 import site.sangyong.zhixu.data.model.ActiveSpeakerSession
 import site.sangyong.zhixu.data.model.AgentAnnotationSelection
@@ -448,8 +450,24 @@ class ZhixuIosGateway : ZhixuGateway {
     override suspend fun getAgentFiles(): AgentFilesResponse = client.getAgentFiles()
 
     override suspend fun uploadAgentFilePath(localPath: String, displayFileName: String, mimeType: String?): AgentFileDto {
-        throw UnsupportedOperationException("iOS 本地附件上传将在 Phase 3.2 接入 UIDocumentPicker")
+        val data = NSData.dataWithContentsOfFile(localPath)
+            ?: throw IllegalStateException("无法读取所选文件。")
+        val len = data.length.toInt()
+        if (len > 10 * 1024 * 1024) {
+            throw IllegalArgumentException("单个附件大小不能超过 10 MB。")
+        }
+        val bytes = ByteArray(len).also { out ->
+            if (len > 0) {
+                out.usePinned { pinned ->
+                    memcpy(pinned.addressOf(0), data.bytes, data.length)
+                }
+            }
+        }
+        return client.uploadAgentFile(bytes, displayFileName, mimeType)
     }
+
+    suspend fun getMaterials() = client.getMaterials()
+    suspend fun getStudioIfAllowed() = runCatching { client.getStudio() }.getOrNull()
 
     override suspend fun deleteAgentFile(fileId: String): AgentDeleteResponse = client.deleteAgentFile(fileId)
     override suspend fun createDraftPreview(draftId: String): DeckPreviewResponse = client.createDraftPreview(draftId)
