@@ -46,6 +46,8 @@ import site.sangyong.zhixu.data.model.AgentFilesResponse
 import site.sangyong.zhixu.data.model.AgentRetryRequest
 import site.sangyong.zhixu.data.model.AgentSseEvent
 import site.sangyong.zhixu.data.model.AgentTaskDto
+import site.sangyong.zhixu.data.model.AttachBundleSourceRequest
+import site.sangyong.zhixu.data.model.AttachSourceResponse
 import site.sangyong.zhixu.data.model.CategoryDto
 import site.sangyong.zhixu.data.model.CreateCategoryRequest
 import site.sangyong.zhixu.data.model.DeckHistoryRequest
@@ -58,6 +60,9 @@ import site.sangyong.zhixu.data.model.MaterialDto
 import site.sangyong.zhixu.data.model.OkResponse
 import site.sangyong.zhixu.data.model.ReadingOverviewResponse
 import site.sangyong.zhixu.data.model.ReorderCategoriesRequest
+import site.sangyong.zhixu.data.model.SpeakerManageSourcesResponse
+import site.sangyong.zhixu.data.model.StartSpeakerRequest
+import site.sangyong.zhixu.data.model.StartSpeakerResponse
 import site.sangyong.zhixu.data.model.SessionResponse
 import site.sangyong.zhixu.data.model.SpeakerNotesResponse
 import site.sangyong.zhixu.data.model.SpeakerStatusResponse
@@ -222,6 +227,33 @@ class ZhixuKtorClient(
 
     suspend fun getSpeakerStatus(sid: String): SpeakerStatusResponse =
         httpClient.get(resolveUrl("/api/speaker/$sid")).body()
+
+    suspend fun startSpeakerSession(request: StartSpeakerRequest): StartSpeakerResponse =
+        httpClient.post(resolveUrl("/api/speaker")) {
+            applyWriteHeaders()
+            contentType(ContentType.Application.Json)
+            setBody(request)
+        }.body()
+
+    suspend fun endSpeakerSession(sid: String): OkResponse =
+        httpClient.post(resolveUrl("/api/speaker/$sid/end")) {
+            applyWriteHeaders()
+        }.body()
+
+    suspend fun getSpeakerManageSources(sid: String): SpeakerManageSourcesResponse =
+        httpClient.get(resolveUrl("/api/speaker/$sid/sources")).body()
+
+    suspend fun attachBundleSpeakerSource(sid: String, request: AttachBundleSourceRequest): AttachSourceResponse =
+        httpClient.post(resolveUrl("/api/speaker/$sid/sources")) {
+            applyWriteHeaders()
+            contentType(ContentType.Application.Json)
+            setBody(request)
+        }.body()
+
+    suspend fun deleteSpeakerSource(sid: String, sourceId: String): OkResponse =
+        httpClient.delete(resolveUrl("/api/speaker/$sid/sources/$sourceId")) {
+            applyWriteHeaders()
+        }.body()
 
     suspend fun getAgentCapabilities(): AgentCapabilitiesResponse =
         httpClient.get(resolveUrl("/api/agent/capabilities")).body()

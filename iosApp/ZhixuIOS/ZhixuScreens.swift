@@ -653,7 +653,24 @@ private struct ZhixuHomeAgentBanner: View {
     }
 }
 
-// MARK: - Presentations Tab (Android-aligned 16:9 Slide Cover Previews)
+// MARK: - Presentations Tab (Android-aligned 16:9 Slide Cover Previews + Native Long-Press Deck Notes)
+
+private struct DeckNotesTarget: Identifiable {
+    let item: IosPresentationItem
+    var id: String { item.id }
+}
+
+private struct LocalPdfSheetTarget: Identifiable {
+    let id = UUID()
+    let title: String
+    let path: String
+}
+
+private struct LocalHtmlSheetTarget: Identifiable {
+    let id = UUID()
+    let title: String
+    let path: String
+}
 
 struct ZhixuPresentationsView: View {
     @ObservedObject var store: ZhixuStore
@@ -661,6 +678,8 @@ struct ZhixuPresentationsView: View {
     @State private var activePreview: WebPreviewRoute? = nil
     @State private var busyItemId: String? = nil
     @State private var previewError: String? = nil
+    @State private var notesTarget: DeckNotesTarget? = nil
+    @State private var directPdfTarget: LocalPdfSheetTarget? = nil
 
     var body: some View {
         NavigationStack {
@@ -733,6 +752,12 @@ struct ZhixuPresentationsView: View {
             .sheet(item: $activePreview) { preview in
                 ZhixuWebPreviewView(bridge: store.bridge, route: preview)
             }
+            .sheet(item: $notesTarget) { target in
+                ZhixuDeckNotesSheet(bridge: store.bridge, item: target.item)
+            }
+            .sheet(item: $directPdfTarget) { pdf in
+                ZhixuLocalPdfSheetView(title: pdf.title, localPath: pdf.path)
+            }
         }
     }
 
@@ -757,39 +782,78 @@ struct ZhixuPresentationsView: View {
         )
     }
 
-    private func presentationCard(_ item: IosPresentationItem) -> some View {
-        let isBusy = busyItemId == item.id
-        return Button {
-            if let live = item.liveSession {
+    private func openStandalonePdfNotes(_ item: IosPresentationItem) {
+        guard let url = item.notesPdfUrl, !url.isEmpty, busyItemId == nil else { return }
+        busyItemId = item.id
+        previewError = nil
+        let pdfNote = IosDeckPdfNote(
+            key: "standalone_\(item.targetId)",
+            name: "\(item.title) · 讲稿 PDF",
+            pages: nil,
+            localPath: nil,
+            directUrl: url
+        )
+        store.bridge.ensureDeckPdfNotePathAsync(
+            pdfNote: pdfNote,
+            onSuccess: { path in
+                Task { @MainActor in
+                    busyItemId = nil
+                    directPdfTarget = LocalPdfSheetTarget(title: "\(item.title) · 讲稿 PDF", path: path)
+                }
+            },
+            onError: { msg in
+                Task { @MainActor in
+                    busyItemId = nil
+                    previewError = msg
+                }
+            }
+        )
+    }
+
+    @ViewBuilder
+    private func deckActionMenuItems(_ item: IosPresentationItem) -> some View {
+        Button {
+            openInteractivePreview(item)
+        } label: {
+            Label("实时交互预览", systemImage: "eye")
+        }
+
+        if let live = item.liveSession {
+            Button {
                 activeSpeaker = SpeakerRoute(
                     sid: live.id,
                     title: live.title.isEmpty ? item.title : live.title
                 )
-            } else {
-                openInteractivePreview(item)
+            } label: {
+                Label("进入同步讲稿", systemImage: "dot.radiowaves.left.and.right")
             }
-        } label: {
-            ZhixuEditorialCard(highlightBorder: item.liveSession != nil) {
-                VStack(alignment: .leading, spacing: 10) {
-                    // 16:9 Slide Cover Preview (authenticated via Ktor)
-                    ZStack(alignment: .top) {
-                        Color.zhixuPanelBg
+        }
 
-                        if !item.coverUrl.isEmpty {
-                            ZhixuAuthImage(bridge: store.bridge, url: item.coverUrl) {
-                                VStack(spacing: 6) {
-                                    Image(systemName: "play.rectangle.on.rectangle")
-                                        .font(.system(size: 26))
-                                        .foregroundStyle(Color.zhixuInkSubtle.opacity(0.65))
-                                    Text(item.title)
-                                        .font(.zhixuSerif(13, weight: .bold))
-                                        .foregroundStyle(Color.zhixuInkMuted)
-                                        .lineLimit(1)
-                                        .padding(.horizontal, 16)
-                                }
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            }
-                        } else {
+        Button {
+            notesTarget = DeckNotesTarget(item: item)
+        } label: {
+            Label("查看讲稿", systemImage: "book.pages")
+        }
+
+        if let notesPdf = item.notesPdfUrl, !notesPdf.isEmpty {
+            Button {
+                openStandalonePdfNotes(item)
+            } label: {
+                Label("查看讲稿 PDF", systemImage: "doc.text")
+            }
+        }
+    }
+
+    private func presentationCard(_ item: IosPresentationItem) -> some View {
+        let isBusy = busyItemId == item.id
+        return ZhixuEditorialCard(highlightBorder: item.liveSession != nil) {
+            VStack(alignment: .leading, spacing: 10) {
+                // 16:9 Slide Cover Preview (authenticated via Ktor)
+                ZStack(alignment: .top) {
+                    Color.zhixuPanelBg
+
+                    if !item.coverUrl.isEmpty {
+                        ZhixuAuthImage(bridge: store.bridge, url: item.coverUrl) {
                             VStack(spacing: 6) {
                                 Image(systemName: "play.rectangle.on.rectangle")
                                     .font(.system(size: 26))
@@ -802,101 +866,518 @@ struct ZhixuPresentationsView: View {
                             }
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
-
-                        // Top overlay pills: live badge left, topic tag right
-                        HStack(spacing: 8) {
-                            if let live = item.liveSession {
-                                ZhixuPillBadge(
-                                    label: "电脑播放中 · 第 \(live.page + 1)/\(max(live.total, 1)) 页",
-                                    background: .zhixuLiveGreenWash,
-                                    foreground: .zhixuLiveGreen,
-                                    dotColor: .zhixuLiveGreen
-                                )
-                            }
-                            Spacer()
-                            if !item.topic.isEmpty {
-                                Text(item.topic)
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(Color.zhixuInkPrimary)
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 4)
-                                    .background(Color.zhixuPaperBg.opacity(0.92), in: Capsule())
-                            }
-                        }
-                        .padding(8)
-                    }
-                    .aspectRatio(16.0 / 9.0, contentMode: .fit)
-                    .frame(maxWidth: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .stroke(Color.zhixuHairline, lineWidth: 0.7)
-                    )
-
-                    // Title + Metadata Row
-                    HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 4) {
+                    } else {
+                        VStack(spacing: 6) {
+                            Image(systemName: "play.rectangle.on.rectangle")
+                                .font(.system(size: 26))
+                                .foregroundStyle(Color.zhixuInkSubtle.opacity(0.65))
                             Text(item.title)
-                                .font(.zhixuSerif(16.5, weight: .bold))
-                                .foregroundStyle(Color.zhixuInkPrimary)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.leading)
-
-                            let sub = [item.date, item.statusLabel].filter { !$0.isEmpty }.joined(separator: " · ")
-                            Text(sub)
-                                .font(.system(size: 12))
+                                .font(.zhixuSerif(13, weight: .bold))
                                 .foregroundStyle(Color.zhixuInkMuted)
+                                .lineLimit(1)
+                                .padding(.horizontal, 16)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
 
-                        if isBusy {
-                            ProgressView()
-                                .tint(Color.zhixuCinnabar)
-                                .scaleEffect(0.85)
-                        } else if item.liveSession == nil {
+                    // Top overlay pills: live badge left, topic tag right
+                    HStack(spacing: 8) {
+                        if let live = item.liveSession {
+                            ZhixuPillBadge(
+                                label: "电脑播放中 · 第 \(live.page + 1)/\(max(live.total, 1)) 页",
+                                background: .zhixuLiveGreenWash,
+                                foreground: .zhixuLiveGreen,
+                                dotColor: .zhixuLiveGreen
+                            )
+                        }
+                        Spacer()
+                        if !item.topic.isEmpty {
+                            Text(item.topic)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color.zhixuInkPrimary)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(Color.zhixuPaperBg.opacity(0.92), in: Capsule())
+                        }
+                    }
+                    .padding(8)
+                }
+                .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                .frame(maxWidth: .infinity)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(Color.zhixuHairline, lineWidth: 0.7)
+                )
+
+                // Title + Metadata Row + Native More Menu
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(item.title)
+                            .font(.zhixuSerif(16.5, weight: .bold))
+                            .foregroundStyle(Color.zhixuInkPrimary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+
+                        let sub = [item.date, item.statusLabel].filter { !$0.isEmpty }.joined(separator: " · ")
+                        Text(sub)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color.zhixuInkMuted)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if isBusy {
+                        ProgressView()
+                            .tint(Color.zhixuCinnabar)
+                            .scaleEffect(0.85)
+                    } else {
+                        Menu {
+                            deckActionMenuItems(item)
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                                .font(.system(size: 18))
+                                .foregroundStyle(Color.zhixuInkMuted)
+                                .frame(width: 34, height: 34)
+                                .contentShape(Circle())
+                        }
+
+                        if item.liveSession == nil {
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(Color.zhixuInkMuted)
                         }
                     }
+                }
 
-                    // Live deck quick actions
-                    if let live = item.liveSession {
-                        HStack(spacing: 10) {
-                            Button {
-                                activeSpeaker = SpeakerRoute(
-                                    sid: live.id,
-                                    title: live.title.isEmpty ? item.title : live.title
-                                )
-                            } label: {
-                                Label("同步讲稿", systemImage: "play.rectangle")
-                                    .font(.system(size: 12.5, weight: .semibold))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 13)
-                                    .padding(.vertical, 8)
-                                    .background(Color.zhixuCinnabar, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            }
-                            .buttonStyle(.plain)
-
-                            Spacer()
-
-                            Button {
-                                openInteractivePreview(item)
-                            } label: {
-                                Label("实时预览", systemImage: "eye")
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(Color.zhixuInkPrimary)
-                                    .padding(.horizontal, 11)
-                                    .padding(.vertical, 7)
-                                    .background(Color.zhixuPanelBg, in: Capsule())
-                            }
-                            .buttonStyle(.plain)
+                // Live deck quick actions
+                if let live = item.liveSession {
+                    HStack(spacing: 10) {
+                        Button {
+                            activeSpeaker = SpeakerRoute(
+                                sid: live.id,
+                                title: live.title.isEmpty ? item.title : live.title
+                            )
+                        } label: {
+                            Label("同步讲稿", systemImage: "play.rectangle")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 8)
+                                .background(Color.zhixuCinnabar, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
+                        .buttonStyle(.plain)
+
+                        Spacer()
+
+                        Button {
+                            openInteractivePreview(item)
+                        } label: {
+                            Label("实时预览", systemImage: "eye")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(Color.zhixuInkPrimary)
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 7)
+                                .background(Color.zhixuPanelBg, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
             }
         }
-        .buttonStyle(.plain)
+        .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .onTapGesture {
+            if let live = item.liveSession {
+                activeSpeaker = SpeakerRoute(
+                    sid: live.id,
+                    title: live.title.isEmpty ? item.title : live.title
+                )
+            } else {
+                openInteractivePreview(item)
+            }
+        }
+        .contextMenu {
+            deckActionMenuItems(item)
+        }
+    }
+}
+
+// MARK: - Native iOS Deck Notes Viewer Sheet (Built-in Slides + PDF Notes + HTML/Doc Notes)
+
+private struct ZhixuDeckNotesSheet: View {
+    let bridge: ZhixuIosBridge
+    let item: IosPresentationItem
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var isLoading = true
+    @State private var bundle: IosDeckNotesBundle? = nil
+    @State private var errorMsg: String? = nil
+    @State private var fontSize: CGFloat = 16
+    @State private var openingPdfKey: String? = nil
+    @State private var activePdf: LocalPdfSheetTarget? = nil
+    @State private var activeHtml: LocalHtmlSheetTarget? = nil
+    @State private var shareItem: ZhixuShareItem? = nil
+
+    private func docFormatTag(_ format: String) -> String {
+        switch format.lowercased() {
+        case "docx": return "Word"
+        case "markdown": return "MD"
+        case "text": return "TXT"
+        default: return "HTML"
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if isLoading {
+                    VStack(spacing: 12) {
+                        ProgressView().tint(Color.zhixuCinnabar)
+                        Text("正在读取逐页讲稿与关联文档…")
+                            .font(.system(size: 13))
+                            .foregroundStyle(Color.zhixuInkMuted)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.zhixuPaperBg.ignoresSafeArea())
+                } else if let errorMsg {
+                    VStack(spacing: 14) {
+                        Image(systemName: "exclamationmark.triangle")
+                            .font(.system(size: 28))
+                            .foregroundStyle(Color.zhixuCinnabar)
+                        Text(errorMsg)
+                            .font(.system(size: 13.5))
+                            .foregroundStyle(Color.zhixuCinnabar)
+                            .multilineTextAlignment(.center)
+                        Button("重试加载") { loadNotes() }
+                            .buttonStyle(.borderedProminent)
+                            .tint(Color.zhixuCinnabar)
+                    }
+                    .padding(24)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.zhixuPaperBg.ignoresSafeArea())
+                } else if let bundle {
+                    let hasSlides = !bundle.slides.isEmpty
+                    let hasPdfs = !bundle.pdfNotes.isEmpty
+                    let hasHtmls = !bundle.htmlNotes.isEmpty
+
+                    if !hasSlides && !hasPdfs && !hasHtmls {
+                        ContentUnavailableView(
+                            "暂无关联讲稿",
+                            systemImage: "book.pages",
+                            description: Text("未发现该演示文稿关联的逐页讲稿、PDF 或文档讲稿。")
+                        )
+                        .background(Color.zhixuPaperBg.ignoresSafeArea())
+                    } else {
+                        List {
+                            if hasPdfs {
+                                Section("PDF 讲稿文件（\(bundle.pdfNotes.count)）") {
+                                    ForEach(bundle.pdfNotes, id: \.key) { pdf in
+                                        Button {
+                                            openPdfNote(pdf)
+                                        } label: {
+                                            HStack(spacing: 12) {
+                                                Group {
+                                                    if openingPdfKey == pdf.key {
+                                                        ProgressView().scaleEffect(0.8)
+                                                    } else {
+                                                        Image(systemName: "doc.richtext")
+                                                            .foregroundStyle(Color.zhixuCinnabar)
+                                                    }
+                                                }
+                                                .frame(width: 24)
+                                                VStack(alignment: .leading, spacing: 2) {
+                                                    Text(pdf.name)
+                                                        .font(.system(size: 14.5, weight: .semibold))
+                                                        .foregroundStyle(Color.zhixuInkPrimary)
+                                                        .lineLimit(2)
+                                                    if let pages = pdf.pages {
+                                                        Text("共 \(pages.intValue) 页 · 点击原生阅读")
+                                                            .font(.system(size: 12))
+                                                            .foregroundStyle(Color.zhixuInkMuted)
+                                                    } else {
+                                                        Text("点击用 PDFKit 打开")
+                                                            .font(.system(size: 12))
+                                                            .foregroundStyle(Color.zhixuInkMuted)
+                                                    }
+                                                }
+                                                Spacer()
+                                                Image(systemName: "chevron.right")
+                                                    .font(.system(size: 12, weight: .semibold))
+                                                    .foregroundStyle(Color.zhixuInkSubtle)
+                                            }
+                                        }
+                                        .disabled(openingPdfKey != nil)
+                                    }
+                                }
+                            }
+
+                            if hasHtmls {
+                                Section("文档讲稿（\(bundle.htmlNotes.count)）") {
+                                    ForEach(bundle.htmlNotes, id: \.key) { doc in
+                                        Button {
+                                            activeHtml = LocalHtmlSheetTarget(
+                                                title: "\(item.title) · \(doc.name)",
+                                                path: doc.localPath
+                                            )
+                                        } label: {
+                                            HStack(spacing: 12) {
+                                                Text(docFormatTag(doc.format))
+                                                    .font(.system(size: 10.5, weight: .bold))
+                                                    .foregroundStyle(Color.zhixuCinnabar)
+                                                    .padding(.horizontal, 6)
+                                                    .padding(.vertical, 3)
+                                                    .background(Color.zhixuRedWash, in: RoundedRectangle(cornerRadius: 6))
+                                                VStack(alignment: .leading, spacing: 2) {
+                                                    Text(doc.name)
+                                                        .font(.system(size: 14.5, weight: .semibold))
+                                                        .foregroundStyle(Color.zhixuInkPrimary)
+                                                        .lineLimit(2)
+                                                    Text("点击阅读文档讲稿")
+                                                        .font(.system(size: 12))
+                                                        .foregroundStyle(Color.zhixuInkMuted)
+                                                }
+                                                Spacer()
+                                                Image(systemName: "chevron.right")
+                                                    .font(.system(size: 12, weight: .semibold))
+                                                    .foregroundStyle(Color.zhixuInkSubtle)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if hasSlides {
+                                Section("逐页内置讲稿（\(bundle.slides.count) 页）") {
+                                    ForEach(Array(bundle.slides.enumerated()), id: \.offset) { idx, slide in
+                                        VStack(alignment: .leading, spacing: 6) {
+                                            HStack(spacing: 6) {
+                                                Text("P\(idx + 1)")
+                                                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                                    .foregroundStyle(Color.zhixuCinnabar)
+                                                    .padding(.horizontal, 6)
+                                                    .padding(.vertical, 2)
+                                                    .background(Color.zhixuRedWash, in: Capsule())
+                                                Text(slide.title.isEmpty ? "第 \(idx + 1) 页" : slide.title)
+                                                    .font(.system(size: 14, weight: .semibold))
+                                                    .foregroundStyle(Color.zhixuInkPrimary)
+                                            }
+                                            let bodyText = slide.notes.trimmingCharacters(in: .whitespacesAndNewlines)
+                                            Text(bodyText.isEmpty ? "本页暂无讲稿。" : bodyText)
+                                                .font(.system(size: fontSize))
+                                                .lineSpacing(fontSize * 0.4)
+                                                .foregroundStyle(bodyText.isEmpty ? Color.zhixuInkMuted : Color.zhixuInkPrimary)
+                                                .textSelection(.enabled)
+                                        }
+                                        .padding(.vertical, 4)
+                                    }
+                                }
+                            }
+                        }
+                        .listStyle(.insetGrouped)
+                        .scrollContentBackground(.hidden)
+                        .background(Color.zhixuPaperBg.ignoresSafeArea())
+                    }
+                }
+            }
+            .navigationTitle(item.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    if let bundle, !bundle.slides.isEmpty {
+                        Menu {
+                            Button {
+                                fontSize = max(13, fontSize - 1.5)
+                            } label: {
+                                Label("字号缩小 (A−)", systemImage: "textformat.size.smaller")
+                            }
+                            Button {
+                                fontSize = min(24, fontSize + 1.5)
+                            } label: {
+                                Label("字号放大 (A+)", systemImage: "textformat.size.larger")
+                            }
+                            if bundle.slides.contains(where: { !$0.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+                                Divider()
+                                Button {
+                                    exportMarkdownNotes(bundle.slides)
+                                } label: {
+                                    Label("导出 Markdown 讲稿", systemImage: "square.and.arrow.up")
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                        }
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
+                        .fontWeight(.semibold)
+                }
+            }
+            .sheet(item: $activePdf) { pdf in
+                ZhixuLocalPdfSheetView(title: pdf.title, localPath: pdf.path)
+            }
+            .sheet(item: $activeHtml) { html in
+                ZhixuLocalHtmlNoteView(bridge: bridge, title: html.title, localPath: html.path)
+            }
+            .sheet(item: $shareItem) { share in
+                ZhixuActivityShareSheet(items: share.items)
+            }
+            .onAppear { loadNotes() }
+        }
+    }
+
+    private func loadNotes() {
+        isLoading = true
+        errorMsg = nil
+        bridge.loadDeckSpeakerNotesAsync(
+            item: item,
+            onSuccess: { loaded in
+                Task { @MainActor in
+                    self.bundle = loaded
+                    self.isLoading = false
+                    let hasText = loaded.slides.contains { !$0.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                    if !hasText && loaded.pdfNotes.count == 1 && loaded.htmlNotes.isEmpty {
+                        self.openPdfNote(loaded.pdfNotes[0])
+                    } else if !hasText && loaded.pdfNotes.isEmpty && loaded.htmlNotes.count == 1 {
+                        let only = loaded.htmlNotes[0]
+                        self.activeHtml = LocalHtmlSheetTarget(title: "\(item.title) · \(only.name)", path: only.localPath)
+                    }
+                }
+            },
+            onError: { err in
+                Task { @MainActor in
+                    self.errorMsg = err
+                    self.isLoading = false
+                }
+            }
+        )
+    }
+
+    private func openPdfNote(_ pdf: IosDeckPdfNote) {
+        openingPdfKey = pdf.key
+        bridge.ensureDeckPdfNotePathAsync(
+            pdfNote: pdf,
+            onSuccess: { path in
+                Task { @MainActor in
+                    openingPdfKey = nil
+                    activePdf = LocalPdfSheetTarget(title: "\(item.title) · \(pdf.name)", path: path)
+                }
+            },
+            onError: { err in
+                Task { @MainActor in
+                    openingPdfKey = nil
+                    errorMsg = err
+                }
+            }
+        )
+    }
+
+    private func exportMarkdownNotes(_ slides: [SpeakerSlide]) {
+        let md = bridge.buildDeckNotesMarkdown(title: item.title, slides: slides)
+        let safe = item.title
+            .replacingOccurrences(of: "[/\\\\:*?\"<>|\\n\\r]+", with: "_", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = safe.isEmpty ? "deck_notes" : String(safe.prefix(40))
+        let dest = FileManager.default.temporaryDirectory.appendingPathComponent("\(base)_讲稿.md")
+        if (try? md.write(to: dest, atomically: true, encoding: .utf8)) != nil {
+            shareItem = ZhixuShareItem(items: [dest])
+        }
+    }
+}
+
+private struct ZhixuLocalPdfSheetView: View {
+    let title: String
+    let localPath: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var currentPage: Int = 1
+    @State private var pageCount: Int = 0
+    @State private var shareItem: ZhixuShareItem? = nil
+
+    var body: some View {
+        NavigationStack {
+            ZStack(alignment: .bottom) {
+                Color.zhixuPaperBg.ignoresSafeArea()
+                PDFKitRepresentable(filePath: localPath, currentPage: $currentPage, pageCount: $pageCount)
+                    .ignoresSafeArea(.container, edges: .bottom)
+                if pageCount > 0 {
+                    Text("\(currentPage) / \(pageCount)")
+                        .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Color.zhixuInkPrimary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .zhixuLiquidGlass(in: Capsule())
+                        .padding(.bottom, 16)
+                }
+            }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        if let url = ZhixuShareHelper.prepareSharePdfUrl(sourcePath: localPath, title: title) {
+                            shareItem = ZhixuShareItem(items: [url])
+                        }
+                    } label: {
+                        Image(systemName: "square.and.arrow.up")
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .sheet(item: $shareItem) { share in
+                ZhixuActivityShareSheet(items: share.items)
+            }
+        }
+    }
+}
+
+private struct ZhixuLocalHtmlNoteView: View {
+    let bridge: ZhixuIosBridge
+    let title: String
+    let localPath: String
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var fontSp: Float = 18.0
+    @State private var scrollTopNonce: Int = 0
+
+    var body: some View {
+        NavigationStack {
+            let raw = (try? String(contentsOfFile: localPath, encoding: .utf8)) ?? ""
+            let isDark = colorScheme == .dark
+            let prepared = bridge.prepareSpeakerHtml(rawHtml: raw, isDark: isDark)
+            SpeakerHtmlWebViewRepresentable(
+                bridge: bridge,
+                preparedHtml: prepared,
+                docKey: "\(localPath)_\(isDark)",
+                isDark: isDark,
+                fontSp: fontSp,
+                activeAnchor: nil,
+                jumpNonce: 0,
+                scrollTopNonce: scrollTopNonce
+            )
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Menu {
+                        Button { fontSp = max(14, fontSp - 1.5) } label: {
+                            Label("字号缩小 (A−)", systemImage: "textformat.size.smaller")
+                        }
+                        Button { fontSp = min(26, fontSp + 1.5) } label: {
+                            Label("字号放大 (A+)", systemImage: "textformat.size.larger")
+                        }
+                        Button { scrollTopNonce += 1 } label: {
+                            Label("回到顶部", systemImage: "arrow.up.to.line")
+                        }
+                    } label: {
+                        Image(systemName: "textformat.size")
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
     }
 }
 
@@ -1180,7 +1661,25 @@ struct ZhixuAgentView: View {
     @State private var showAttachmentSheet = false
     @State private var historySearch = ""
     @State private var activePreview: WebPreviewRoute? = nil
+    @State private var pendingDeleteConv: AgentDeleteTarget? = nil
+    @State private var pendingDeleteActiveConv: AgentDeleteTarget? = nil
     @FocusState private var composerFocused: Bool
+
+    private struct AgentDeleteTarget: Identifiable {
+        let conversationId: String
+        let title: String
+        var id: String { conversationId }
+    }
+
+    private func conversationStateLabel(_ raw: String) -> String {
+        switch raw.lowercased() {
+        case "running": return "进行中"
+        case "answered", "ready", "outline_ready", "proposal_ready", "applied": return "已完成"
+        case "failed": return "已暂停"
+        case "cancelled": return "已停止"
+        default: return raw
+        }
+    }
 
     private var isRunning: Bool {
         store.agentState.latestTask?.state == "running"
@@ -1442,11 +1941,53 @@ struct ZhixuAgentView: View {
                         .lineLimit(1)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        store.bridge.agentCoordinator.startNewConversation(keepAttachments: false)
-                    } label: {
-                        Image(systemName: "square.and.pencil")
+                    HStack(spacing: 4) {
+                        if let activeId = store.agentState.activeConversationId, !activeId.isEmpty {
+                            Menu {
+                                Button {
+                                    store.bridge.agentCoordinator.startNewConversation(keepAttachments: false)
+                                } label: {
+                                    Label("新建对话", systemImage: "square.and.pencil")
+                                }
+                                Divider()
+                                Button(role: .destructive) {
+                                    let title = store.agentState.thread?.title?.isEmpty == false
+                                        ? (store.agentState.thread?.title ?? "当前对话")
+                                        : "当前对话"
+                                    pendingDeleteActiveConv = AgentDeleteTarget(conversationId: activeId, title: title)
+                                } label: {
+                                    Label("删除当前对话", systemImage: "trash")
+                                }
+                            } label: {
+                                Image(systemName: "ellipsis.circle")
+                            }
+                        }
+                        Button {
+                            store.bridge.agentCoordinator.startNewConversation(keepAttachments: false)
+                        } label: {
+                            Image(systemName: "square.and.pencil")
+                        }
                     }
+                }
+            }
+            .confirmationDialog(
+                "删除这次对话？",
+                isPresented: Binding(
+                    get: { pendingDeleteActiveConv != nil },
+                    set: { if !$0 { pendingDeleteActiveConv = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                if let target = pendingDeleteActiveConv {
+                    Button("删除对话", role: .destructive) {
+                        store.bridge.agentCoordinator.deleteConversation(conversationId: target.conversationId)
+                        pendingDeleteActiveConv = nil
+                    }
+                }
+                Button("取消", role: .cancel) { pendingDeleteActiveConv = nil }
+            } message: {
+                if let target = pendingDeleteActiveConv {
+                    Text("「\(target.title)」的全部消息和任务记录将永久删除。已生成的演示稿件会继续保留在「演示」里。")
                 }
             }
             .sheet(isPresented: $showAttachmentSheet) {
@@ -1456,41 +1997,135 @@ struct ZhixuAgentView: View {
             .sheet(isPresented: $showHistorySheet) {
                 NavigationStack {
                     List {
+                        if let err = store.agentState.errorMessage, !err.isEmpty {
+                            Section {
+                                Text(err)
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(Color.zhixuCinnabar)
+                            }
+                        }
+
                         let filtered = store.agentState.conversations.filter { conv in
                             historySearch.trimmingCharacters(in: .whitespaces).isEmpty ||
                             conv.title.localizedCaseInsensitiveContains(historySearch)
                         }
-                        ForEach(filtered, id: \.id) { conv in
-                            Button {
-                                showHistorySheet = false
-                                store.bridge.agentCoordinator.openConversation(taskOrConversationId: conv.id)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(conv.title.isEmpty ? "未命名对话" : conv.title)
-                                        .font(.system(size: 15, weight: .semibold))
-                                        .foregroundStyle(Color.zhixuInkPrimary)
-                                        .lineLimit(1)
-                                    Text(conv.state)
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(Color.zhixuInkMuted)
+
+                        if filtered.isEmpty {
+                            ContentUnavailableView(
+                                historySearch.isEmpty ? "暂无历史对话" : "未找到匹配对话",
+                                systemImage: "bubble.left.and.bubble.right"
+                            )
+                        } else {
+                            ForEach(filtered, id: \.id) { conv in
+                                let targetConvId = conv.conversationId.isEmpty ? conv.id : conv.conversationId
+                                let isDeleting = store.agentState.deletingConversationId == targetConvId
+                                let isCurrent = store.agentState.activeConversationId == targetConvId || store.agentState.activeConversationId == conv.id
+                                let displayTitle = conv.title.isEmpty ? "未命名对话" : conv.title
+
+                                HStack(spacing: 10) {
+                                    Button {
+                                        showHistorySheet = false
+                                        store.bridge.agentCoordinator.openConversation(taskOrConversationId: conv.id)
+                                    } label: {
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            HStack(spacing: 6) {
+                                                Text(displayTitle)
+                                                    .font(.system(size: 15, weight: isCurrent ? .bold : .semibold))
+                                                    .foregroundStyle(isCurrent ? Color.zhixuCinnabar : Color.zhixuInkPrimary)
+                                                    .lineLimit(1)
+                                                if isCurrent {
+                                                    Image(systemName: "checkmark")
+                                                        .font(.system(size: 11, weight: .bold))
+                                                        .foregroundStyle(Color.zhixuCinnabar)
+                                                }
+                                            }
+                                            Text(conversationStateLabel(conv.state))
+                                                .font(.system(size: 12))
+                                                .foregroundStyle(conv.state == "running" ? Color.zhixuCinnabar : Color.zhixuInkMuted)
+                                        }
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(.vertical, 2)
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    if isDeleting {
+                                        ProgressView().scaleEffect(0.8)
+                                    } else {
+                                        Button(role: .destructive) {
+                                            pendingDeleteConv = AgentDeleteTarget(
+                                                conversationId: targetConvId,
+                                                title: displayTitle
+                                            )
+                                        } label: {
+                                            Image(systemName: "trash")
+                                                .font(.system(size: 14))
+                                                .foregroundStyle(Color.zhixuInkMuted)
+                                                .frame(width: 32, height: 32)
+                                                .contentShape(Circle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel("删除对话")
+                                    }
                                 }
-                                .padding(.vertical, 2)
-                            }
-                            .swipeActions(edge: .trailing) {
-                                Button(role: .destructive) {
-                                    store.bridge.agentCoordinator.deleteConversation(conversationId: conv.conversationId)
-                                } label: {
-                                    Label("删除", systemImage: "trash")
+                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                    Button(role: .destructive) {
+                                        pendingDeleteConv = AgentDeleteTarget(
+                                            conversationId: targetConvId,
+                                            title: displayTitle
+                                        )
+                                    } label: {
+                                        Label("删除", systemImage: "trash")
+                                    }
+                                }
+                                .contextMenu {
+                                    Button {
+                                        showHistorySheet = false
+                                        store.bridge.agentCoordinator.openConversation(taskOrConversationId: conv.id)
+                                    } label: {
+                                        Label("打开对话", systemImage: "bubble.left")
+                                    }
+                                    Divider()
+                                    Button(role: .destructive) {
+                                        pendingDeleteConv = AgentDeleteTarget(
+                                            conversationId: targetConvId,
+                                            title: displayTitle
+                                        )
+                                    } label: {
+                                        Label("删除对话", systemImage: "trash")
+                                    }
                                 }
                             }
                         }
                     }
+                    .listStyle(.insetGrouped)
                     .searchable(text: $historySearch, prompt: "搜索历史对话")
                     .navigationTitle("历史对话")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .topBarTrailing) {
                             Button("完成") { showHistorySheet = false }
+                                .fontWeight(.semibold)
+                        }
+                    }
+                    .confirmationDialog(
+                        "删除这次对话？",
+                        isPresented: Binding(
+                            get: { pendingDeleteConv != nil },
+                            set: { if !$0 { pendingDeleteConv = nil } }
+                        ),
+                        titleVisibility: .visible
+                    ) {
+                        if let target = pendingDeleteConv {
+                            Button("删除对话", role: .destructive) {
+                                store.bridge.agentCoordinator.deleteConversation(conversationId: target.conversationId)
+                                pendingDeleteConv = nil
+                            }
+                        }
+                        Button("取消", role: .cancel) { pendingDeleteConv = nil }
+                    } message: {
+                        if let target = pendingDeleteConv {
+                            Text("「\(target.title)」的全部消息和任务记录将永久删除。已生成的演示稿件会继续保留在「演示」里。")
                         }
                     }
                 }

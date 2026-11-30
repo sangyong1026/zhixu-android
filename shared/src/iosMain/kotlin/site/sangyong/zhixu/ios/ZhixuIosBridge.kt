@@ -9,8 +9,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import site.sangyong.zhixu.data.model.ActiveSpeakerSession
+import site.sangyong.zhixu.data.model.MaterialAttachmentDto
 import site.sangyong.zhixu.data.model.PaperDto
 import site.sangyong.zhixu.data.model.ReadingOverviewResponse
+import site.sangyong.zhixu.data.model.SpeakerSlide
 import site.sangyong.zhixu.data.model.researchLayoutDisplayName
 import site.sangyong.zhixu.data.repository.CancellableStream
 import site.sangyong.zhixu.data.repository.PreparedUploadFile
@@ -29,6 +31,27 @@ import site.sangyong.zhixu.ui.speaker.SpeakerController
 import site.sangyong.zhixu.ui.speaker.SpeakerHtmlSanitizer
 import site.sangyong.zhixu.ui.speaker.SpeakerState
 
+data class IosDeckPdfNote(
+    val key: String,
+    val name: String,
+    val pages: Int?,
+    val localPath: String?,
+    val directUrl: String?
+)
+
+data class IosDeckHtmlNote(
+    val key: String,
+    val name: String,
+    val format: String,
+    val localPath: String
+)
+
+data class IosDeckNotesBundle(
+    val slides: List<SpeakerSlide>,
+    val pdfNotes: List<IosDeckPdfNote>,
+    val htmlNotes: List<IosDeckHtmlNote>
+)
+
 data class IosPresentationItem(
     val id: String,
     val targetId: String,
@@ -40,6 +63,9 @@ data class IosPresentationItem(
     val coverUrl: String,
     val previewUrl: String,
     val pdfExportable: Boolean,
+    val notesPdfUrl: String? = null,
+    val attachments: List<MaterialAttachmentDto> = emptyList(),
+    val paperPaths: Set<String> = emptySet(),
     val liveSession: ActiveSpeakerSession? = null
 )
 
@@ -163,6 +189,9 @@ class ZhixuIosBridge {
                             coverUrl = resolvedCover,
                             previewUrl = targetUrl,
                             pdfExportable = s.pdfExportable,
+                            notesPdfUrl = matchingMat?.notesUrl?.takeIf { it.lowercase().endsWith(".pdf") },
+                            attachments = matchingMat?.attachments.orEmpty(),
+                            paperPaths = matchingMat?.papers?.mapNotNull { it.path.takeIf { p -> p.isNotBlank() } }?.toSet().orEmpty(),
                             liveSession = sessionByTarget["${s.kind}:${s.id}"]
                         )
                     )
@@ -184,6 +213,9 @@ class ZhixuIosBridge {
                             coverUrl = resolvedCover,
                             previewUrl = targetUrl,
                             pdfExportable = m.pdfExportable,
+                            notesPdfUrl = m.notesUrl.takeIf { it.lowercase().endsWith(".pdf") },
+                            attachments = m.attachments,
+                            paperPaths = m.papers.mapNotNull { it.path.takeIf { p -> p.isNotBlank() } }.toSet(),
                             liveSession = sessionByTarget["published:${m.id}"]
                         )
                     )
@@ -380,6 +412,70 @@ class ZhixuIosBridge {
 
     fun buildSpeakerScrollTopJs(): String =
         SpeakerHtmlSanitizer.buildScrollTopJs()
+
+    fun loadDeckSpeakerNotesAsync(
+        item: IosPresentationItem,
+        onSuccess: (IosDeckNotesBundle) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        mainScope.launch {
+            runCatching {
+                gateway.loadDeckSpeakerNotes(
+                    kind = item.kind,
+                    targetId = item.targetId,
+                    attachments = item.attachments,
+                    paperPaths = item.paperPaths,
+                    notesPdfUrl = item.notesPdfUrl
+                )
+            }.onSuccess(onSuccess).onFailure { err ->
+                onError(gateway.formatError(err))
+            }
+        }
+    }
+
+    fun ensureDeckPdfNotePathAsync(
+        pdfNote: IosDeckPdfNote,
+        onSuccess: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val existing = pdfNote.localPath
+        if (!existing.isNullOrBlank()) {
+            onSuccess(existing)
+            return
+        }
+        val url = pdfNote.directUrl
+        if (url.isNullOrBlank()) {
+            onError("找不到讲稿 PDF 地址。")
+            return
+        }
+        mainScope.launch {
+            runCatching {
+                gateway.downloadCachedFileToDir(
+                    subDir = "deck_notes",
+                    cacheKey = pdfNote.key,
+                    ext = "pdf",
+                    url = url
+                )
+            }.onSuccess(onSuccess).onFailure { err ->
+                onError(gateway.formatError(err))
+            }
+        }
+    }
+
+    fun buildDeckNotesMarkdown(title: String, slides: List<SpeakerSlide>): String = buildString {
+        appendLine("# ${title.ifBlank { "未命名演示" }} · 讲稿")
+        appendLine()
+        appendLine("> 共 ${slides.size} 页 · 导出自知序")
+        appendLine()
+        slides.forEachIndexed { index, slide ->
+            val slideTitle = slide.title.ifBlank { "第 ${index + 1} 页" }
+            appendLine("## ${index + 1}. $slideTitle")
+            appendLine()
+            val body = slide.notes.trim()
+            appendLine(if (body.isNotEmpty()) body else "_本页暂无讲稿_")
+            appendLine()
+        }
+    }.trimEnd()
 }
 
 private fun <T> observeFlow(

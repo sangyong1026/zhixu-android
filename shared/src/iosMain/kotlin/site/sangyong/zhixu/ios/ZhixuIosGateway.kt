@@ -51,19 +51,23 @@ import site.sangyong.zhixu.data.model.AgentSseEvent
 import site.sangyong.zhixu.data.model.AgentTaskDto
 import site.sangyong.zhixu.data.model.AgentUiContextPayload
 import site.sangyong.zhixu.data.model.AgentUserActionPayload
+import site.sangyong.zhixu.data.model.AttachBundleSourceRequest
 import site.sangyong.zhixu.data.model.CategoryDto
 import site.sangyong.zhixu.data.model.CreateCategoryRequest
 import site.sangyong.zhixu.data.model.DeckHistoryRequest
 import site.sangyong.zhixu.data.model.DeckPreviewResponse
 import site.sangyong.zhixu.data.model.DeleteCategoryResponse
 import site.sangyong.zhixu.data.model.LoginRequest
+import site.sangyong.zhixu.data.model.MaterialAttachmentDto
 import site.sangyong.zhixu.data.model.OkResponse
 import site.sangyong.zhixu.data.model.ReadingOverviewResponse
 import site.sangyong.zhixu.data.model.ReorderCategoriesRequest
 import site.sangyong.zhixu.data.model.SessionResponse
 import site.sangyong.zhixu.data.model.SpeakerNotesResponse
+import site.sangyong.zhixu.data.model.SpeakerSlide
 import site.sangyong.zhixu.data.model.SpeakerSource
 import site.sangyong.zhixu.data.model.SpeakerStatusResponse
+import site.sangyong.zhixu.data.model.StartSpeakerRequest
 import site.sangyong.zhixu.data.network.ZhixuHttpException
 import site.sangyong.zhixu.data.network.ZhixuKtorClient
 import site.sangyong.zhixu.data.prefs.AppSettings
@@ -503,6 +507,228 @@ class ZhixuIosGateway : ZhixuGateway {
 
     suspend fun getMaterials() = client.getMaterials()
     suspend fun getStudioIfAllowed() = runCatching { client.getStudio() }.getOrNull()
+
+    suspend fun downloadCachedFileToDir(subDir: String, cacheKey: String, ext: String, url: String): String {
+        val dir = cachesSubdir(subDir)
+        val path = "$dir/${safeId(cacheKey)}.$ext"
+        if (fileExistsAndNonEmpty(path)) return path
+        val bytes = client.downloadBytes(url)
+        writeBytesToPath(path, bytes)
+        return path
+    }
+
+    suspend fun loadDeckSpeakerNotes(
+        kind: String,
+        targetId: String,
+        attachments: List<MaterialAttachmentDto>,
+        paperPaths: Set<String>,
+        notesPdfUrl: String?
+    ): IosDeckNotesBundle {
+        fun baseNameOf(path: String): String = path.substringAfterLast('/').trim()
+        fun inferDocFormat(name: String, rawFormat: String? = null): String {
+            val cleaned = rawFormat?.trim()?.lowercase().orEmpty()
+            if (cleaned in setOf("html", "docx", "markdown", "text")) return cleaned
+            val lower = name.lowercase()
+            return when {
+                lower.endsWith(".docx") -> "docx"
+                lower.endsWith(".md") -> "markdown"
+                lower.endsWith(".txt") -> "text"
+                else -> "html"
+            }
+        }
+        fun isExplicitScriptPdf(name: String): Boolean {
+            val lower = name.lowercase()
+            return lower.contains("讲稿") || lower.contains("备注") || lower.contains("script") || lower.contains("notes")
+        }
+        val normPaperNames = paperPaths.map { baseNameOf(it).lowercase() }.toSet()
+
+        val pdfNotes = mutableListOf<IosDeckPdfNote>()
+        val htmlNotes = mutableListOf<IosDeckHtmlNote>()
+        val seenPdf = mutableSetOf<String>()
+        val seenHtml = mutableSetOf<String>()
+
+        val started = client.startSpeakerSession(StartSpeakerRequest(kind = kind, target = targetId))
+        val slides: List<SpeakerSlide> = try {
+            val manage = runCatching { client.getSpeakerManageSources(started.id) }.getOrNull()
+
+            // 1) Attached PDF sources
+            manage?.sources.orEmpty()
+                .filter { it.format.equals("pdf", ignoreCase = true) || it.name.lowercase().endsWith(".pdf") }
+                .forEach { src ->
+                    val displayName = baseNameOf(src.name).ifBlank { "${src.id}.pdf" }
+                    val local = runCatching {
+                        downloadCachedFileToDir(
+                            subDir = "deck_notes",
+                            cacheKey = "src_${kind}_${targetId}_${src.id}",
+                            ext = "pdf",
+                            url = "/api/speaker/${started.id}/files/${src.id}"
+                        )
+                    }.getOrNull()
+                    if (local != null && seenPdf.add(displayName.lowercase())) {
+                        pdfNotes.add(
+                            IosDeckPdfNote(
+                                key = "src_${src.id}",
+                                name = displayName,
+                                pages = src.pages,
+                                localPath = local,
+                                directUrl = null
+                            )
+                        )
+                    }
+                }
+
+            // 2) Bundle PDF files (skipping cited paper PDFs)
+            manage?.available.orEmpty()
+                .filter { it.lowercase().endsWith(".pdf") }
+                .forEach { path ->
+                    val displayName = baseNameOf(path)
+                    if (!isExplicitScriptPdf(displayName) && displayName.lowercase() in normPaperNames) return@forEach
+                    if (!seenPdf.add(displayName.lowercase())) return@forEach
+                    val attachedId = runCatching {
+                        client.attachBundleSpeakerSource(started.id, AttachBundleSourceRequest(path)).id
+                    }.getOrNull().orEmpty()
+                    if (attachedId.isNotBlank()) {
+                        try {
+                            val local = downloadCachedFileToDir(
+                                subDir = "deck_notes",
+                                cacheKey = "bundle_${kind}_${targetId}_${path.hashCode()}",
+                                ext = "pdf",
+                                url = "/api/speaker/${started.id}/files/$attachedId"
+                            )
+                            pdfNotes.add(
+                                IosDeckPdfNote(
+                                    key = "bundle_${path.hashCode()}",
+                                    name = displayName,
+                                    pages = null,
+                                    localPath = local,
+                                    directUrl = null
+                                )
+                            )
+                        } catch (_: Throwable) {
+                            seenPdf.remove(displayName.lowercase())
+                        } finally {
+                            runCatching { client.deleteSpeakerSource(started.id, attachedId) }
+                        }
+                    } else {
+                        seenPdf.remove(displayName.lowercase())
+                    }
+                }
+
+            // 3) Attached HTML / Word / Markdown / TXT sources
+            manage?.sources.orEmpty()
+                .filter { it.format.lowercase() in setOf("html", "htm", "docx", "markdown", "text") }
+                .forEach { src ->
+                    val displayName = baseNameOf(src.name).ifBlank { "${src.id}.html" }
+                    val local = runCatching {
+                        downloadCachedFileToDir(
+                            subDir = "deck_notes",
+                            cacheKey = "html_src_${kind}_${targetId}_${src.id}",
+                            ext = "html",
+                            url = "/api/speaker/${started.id}/files/${src.id}"
+                        )
+                    }.getOrNull()
+                    if (local != null && seenHtml.add(displayName.lowercase())) {
+                        htmlNotes.add(
+                            IosDeckHtmlNote(
+                                key = "html_src_${src.id}",
+                                name = displayName,
+                                format = inferDocFormat(displayName, src.format),
+                                localPath = local
+                            )
+                        )
+                    }
+                }
+
+            // 4) Bundle HTML / Word / Markdown / TXT files
+            manage?.available.orEmpty()
+                .filter { path ->
+                    val lower = path.lowercase()
+                    lower.endsWith(".html") || lower.endsWith(".htm") ||
+                        lower.endsWith(".docx") || lower.endsWith(".md") || lower.endsWith(".txt")
+                }
+                .forEach { path ->
+                    val displayName = baseNameOf(path)
+                    if (!seenHtml.add(displayName.lowercase())) return@forEach
+                    val attachedId = runCatching {
+                        client.attachBundleSpeakerSource(started.id, AttachBundleSourceRequest(path)).id
+                    }.getOrNull().orEmpty()
+                    if (attachedId.isNotBlank()) {
+                        try {
+                            val local = downloadCachedFileToDir(
+                                subDir = "deck_notes",
+                                cacheKey = "html_bundle_${kind}_${targetId}_${path.hashCode()}",
+                                ext = "html",
+                                url = "/api/speaker/${started.id}/files/$attachedId"
+                            )
+                            htmlNotes.add(
+                                IosDeckHtmlNote(
+                                    key = "html_bundle_${path.hashCode()}",
+                                    name = displayName,
+                                    format = inferDocFormat(displayName),
+                                    localPath = local
+                                )
+                            )
+                        } catch (_: Throwable) {
+                            seenHtml.remove(displayName.lowercase())
+                        } finally {
+                            runCatching { client.deleteSpeakerSource(started.id, attachedId) }
+                        }
+                    } else {
+                        seenHtml.remove(displayName.lowercase())
+                    }
+                }
+
+            if (manage != null) {
+                manage.slides
+            } else if (!started.legacy && started.total > 0) {
+                runCatching { client.getSpeakerNotes(started.id).slides }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+        } finally {
+            runCatching { client.endSpeakerSession(started.id) }
+        }
+
+        // 5) Direct PDF attachments / standalone notesPdfUrl fallback
+        attachments.forEach { att ->
+            val url = att.url.ifBlank { att.downloadUrl }
+            val name = baseNameOf(att.name).ifBlank { "讲稿.pdf" }
+            if (url.isNotBlank() && name.lowercase().endsWith(".pdf") &&
+                (isExplicitScriptPdf(name) || name.lowercase() !in normPaperNames) &&
+                seenPdf.add(name.lowercase())
+            ) {
+                pdfNotes.add(
+                    IosDeckPdfNote(
+                        key = "att_${att.name.hashCode()}",
+                        name = name,
+                        pages = null,
+                        localPath = null,
+                        directUrl = url
+                    )
+                )
+            }
+        }
+        if (!notesPdfUrl.isNullOrBlank() && notesPdfUrl.lowercase().substringBefore('?').endsWith(".pdf")) {
+            val urlName = baseNameOf(notesPdfUrl.substringBefore('?')).ifBlank { "讲稿.pdf" }
+            if (seenPdf.add(urlName.lowercase())) {
+                pdfNotes.add(
+                    IosDeckPdfNote(
+                        key = "notes_$targetId",
+                        name = urlName,
+                        pages = null,
+                        localPath = null,
+                        directUrl = notesPdfUrl
+                    )
+                )
+            }
+        }
+
+        return IosDeckNotesBundle(
+            slides = slides,
+            pdfNotes = pdfNotes,
+            htmlNotes = htmlNotes
+        )
+    }
 
     override suspend fun deleteAgentFile(fileId: String): AgentDeleteResponse = client.deleteAgentFile(fileId)
     override suspend fun createDraftPreview(draftId: String): DeckPreviewResponse = client.createDraftPreview(draftId)

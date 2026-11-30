@@ -932,7 +932,11 @@ class AgentSessionCoordinator(
                     val nextBanner = _uiState.value.runningTaskSummary?.takeUnless {
                         it.conversationId == conversationId || it.taskId == conversationId
                     }
+                    val remainingConvs = _uiState.value.conversations.filterNot {
+                        it.conversationId == conversationId || it.id == conversationId
+                    }
                     _uiState.value = _uiState.value.copy(
+                        conversations = remainingConvs,
                         deletingConversationId = null,
                         runningTaskSummary = nextBanner,
                         noticeMessage = "对话已删除"
