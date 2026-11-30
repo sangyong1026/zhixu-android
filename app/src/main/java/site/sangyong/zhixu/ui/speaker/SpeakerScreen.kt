@@ -111,6 +111,9 @@ import site.sangyong.zhixu.core.ui.ZhixuHairline
 import site.sangyong.zhixu.core.ui.ZhixuIconButton
 import site.sangyong.zhixu.core.ui.ZhixuLightButton
 import site.sangyong.zhixu.data.pdf.NativePdfDocument
+import site.sangyong.zhixu.data.prefs.PdfColorFilterMode
+import site.sangyong.zhixu.ui.paper.JetpackNativePdfView
+import site.sangyong.zhixu.ui.paper.JetpackPdfSupport
 import java.io.ByteArrayInputStream
 import java.io.File
 import kotlin.math.abs
@@ -140,6 +143,8 @@ fun SpeakerScreen(
     var showSourceSheet by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var htmlScrollTopNonce by remember { mutableIntStateOf(0) }
+    var requestedPdfZoom by remember(state.localPdfPath) { mutableStateOf<Float?>(null) }
+    var pdfZoomRequestNonce by remember(state.localPdfPath) { mutableIntStateOf(0) }
 
     val scrollState = rememberScrollState()
     val zoomableState = rememberZoomableState(zoomSpec = ZoomSpec(maxZoomFactor = 3.0f))
@@ -199,10 +204,16 @@ fun SpeakerScreen(
         }
     }
 
-    // Open NativePdfDocument tied to localPdfPath
-    val pdfDoc = remember(state.localPdfPath) {
-        state.localPdfPath?.let { path ->
-            runCatching { NativePdfDocument(File(path)) }.getOrNull()
+    // Use Jetpack native PdfView on supported devices; fall back to NativePdfDocument when unsupported or on error
+    var jetpackPdfFailed by remember(state.localPdfPath) { mutableStateOf(false) }
+    val useJetpackNativePdf = JetpackPdfSupport.isSupported() && !jetpackPdfFailed
+    val pdfDoc = remember(state.localPdfPath, useJetpackNativePdf) {
+        if (!useJetpackNativePdf) {
+            state.localPdfPath?.let { path ->
+                runCatching { NativePdfDocument(File(path)) }.getOrNull()
+            }
+        } else {
+            null
         }
     }
     DisposableEffect(pdfDoc) {
@@ -537,7 +548,7 @@ fun SpeakerScreen(
                 }
                 state.isPdfMode -> {
                     when {
-                        state.pdfLoadError != null && pdfDoc == null -> {
+                        state.pdfLoadError != null && state.localPdfPath == null -> {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -567,23 +578,40 @@ fun SpeakerScreen(
                                 }
                             }
                         }
-                        pdfDoc == null -> {
+                        state.localPdfPath == null || (!useJetpackNativePdf && pdfDoc == null) -> {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 CircularProgressIndicator(color = ZhixuColors.CinnabarRed, modifier = Modifier.size(28.dp))
                             }
                         }
+                        useJetpackNativePdf -> {
+                            val localPath = state.localPdfPath!!
+                            JetpackNativePdfView(
+                                pdfPath = localPath,
+                                currentPage = state.documentPage,
+                                programmaticPageNonce = state.scrollResetNonce,
+                                effectiveFilter = PdfColorFilterMode.ORIGINAL,
+                                requestedZoom = requestedPdfZoom,
+                                zoomRequestNonce = pdfZoomRequestNonce,
+                                onVisiblePageChangedWithTotal = { visiblePage, totalPages ->
+                                    viewModel.onPdfPageScrolled(visiblePage, totalPages)
+                                },
+                                onUnsupportedOrError = { jetpackPdfFailed = true },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
                         else -> {
-                            key(state.localPdfPath, pdfDoc) {
-                                val totalPdfPages = pdfDoc.pageCount.coerceAtLeast(1)
+                            val nonNullPdfDoc = pdfDoc!!
+                            key(state.localPdfPath, nonNullPdfDoc) {
+                                val totalPdfPages = nonNullPdfDoc.pageCount.coerceAtLeast(1)
                                 val pdfListState = rememberLazyListState(
                                     initialFirstVisibleItemIndex = (state.documentPage - 1).coerceIn(0, totalPdfPages - 1)
                                 )
-                                val pageAspects = remember(pdfDoc) { mutableStateMapOf<Int, Float>() }
+                                val pageAspects = remember(nonNullPdfDoc) { mutableStateMapOf<Int, Float>() }
                                 val isZoomed = (zoomableState.zoomFraction ?: 0f) > 0.04f
                                 val isHighResZoom = (zoomableState.zoomFraction ?: 0f) > 0.08f
                                 val renderWidth = appSettings.pdfRenderQuality.computeRenderWidth(viewportWidthPx, isHighResZoom)
-                                var isProgrammaticJump by remember(pdfDoc) { mutableStateOf(false) }
-                                var userHasScrolled by remember(pdfDoc) { mutableStateOf(false) }
+                                var isProgrammaticJump by remember(nonNullPdfDoc) { mutableStateOf(false) }
+                                var userHasScrolled by remember(nonNullPdfDoc) { mutableStateOf(false) }
 
                                 LaunchedEffect(state.scrollResetNonce) {
                                     if (state.scrollResetNonce > 0) {
@@ -674,19 +702,19 @@ fun SpeakerScreen(
                                         items(totalPdfPages, key = { it }) { pageIdx ->
                                             val pageNumber = pageIdx + 1
                                             val aspect = pageAspects[pageIdx] ?: 0.72f
-                                            LaunchedEffect(pdfDoc, pageIdx) {
+                                            LaunchedEffect(nonNullPdfDoc, pageIdx) {
                                                 if (!pageAspects.containsKey(pageIdx)) {
-                                                    pageAspects[pageIdx] = pdfDoc.getPageAspectRatio(pageIdx)
+                                                    pageAspects[pageIdx] = nonNullPdfDoc.getPageAspectRatio(pageIdx)
                                                 }
                                             }
                                             val pageBitmap by produceState<Bitmap?>(
                                                 initialValue = null,
-                                                pdfDoc,
+                                                nonNullPdfDoc,
                                                 pageIdx,
                                                 renderWidth
                                             ) {
-                                                value = if (pageIdx in 0 until pdfDoc.pageCount) {
-                                                    runCatching { pdfDoc.renderPage(pageIdx, renderWidth) }.getOrNull()
+                                                value = if (pageIdx in 0 until nonNullPdfDoc.pageCount) {
+                                                    runCatching { nonNullPdfDoc.renderPage(pageIdx, renderWidth) }.getOrNull()
                                                 } else null
                                             }
 
@@ -982,19 +1010,34 @@ fun SpeakerScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 ZhixuLightButton(
                                     onClick = {
-                                        scope.launch { runCatching { zoomableState.resetZoom() } }
+                                        if (useJetpackNativePdf) {
+                                            requestedPdfZoom = 1.0f
+                                            pdfZoomRequestNonce++
+                                        } else {
+                                            scope.launch { runCatching { zoomableState.resetZoom() } }
+                                        }
                                         showSettingsSheet = false
                                     }
                                 ) { Text("适应屏幕", fontSize = 12.sp) }
                                 ZhixuLightButton(
                                     onClick = {
-                                        scope.launch { runCatching { zoomableState.zoomTo(1.5f) } }
+                                        if (useJetpackNativePdf) {
+                                            requestedPdfZoom = 1.5f
+                                            pdfZoomRequestNonce++
+                                        } else {
+                                            scope.launch { runCatching { zoomableState.zoomTo(1.5f) } }
+                                        }
                                         showSettingsSheet = false
                                     }
                                 ) { Text("1.5x 放大", fontSize = 12.sp) }
                                 ZhixuLightButton(
                                     onClick = {
-                                        scope.launch { runCatching { zoomableState.zoomTo(2.0f) } }
+                                        if (useJetpackNativePdf) {
+                                            requestedPdfZoom = 2.0f
+                                            pdfZoomRequestNonce++
+                                        } else {
+                                            scope.launch { runCatching { zoomableState.zoomTo(2.0f) } }
+                                        }
                                         showSettingsSheet = false
                                     }
                                 ) { Text("2.0x 特写", fontSize = 12.sp) }

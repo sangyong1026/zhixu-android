@@ -24,8 +24,8 @@ android {
         applicationId = "site.sangyong.zhixu"
         minSdk = 26
         targetSdk = 35
-        versionCode = 39
-        versionName = "1.6.1"
+        versionCode = 40
+        versionName = "1.6.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -111,6 +111,8 @@ dependencies {
     implementation("me.saket.telephoto:zoomable-android:0.14.0")
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
+    implementation("androidx.pdf:pdf-viewer:1.0.0-alpha09")
+    implementation("androidx.pdf:pdf-document-service:1.0.0-alpha09")
 
     // Networking & persistence
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

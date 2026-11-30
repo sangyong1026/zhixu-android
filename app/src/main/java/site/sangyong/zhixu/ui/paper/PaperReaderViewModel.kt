@@ -471,13 +471,18 @@ class PaperReaderViewModel(
     fun quickSaveHighlight() {
         val selPage = _uiState.value.selectionPage ?: return
         val (quote, rects) = buildSelectedQuoteAndRects()
-        if (quote.isBlank() || rects.isEmpty()) return
+        quickSaveHighlightDirect(selPage, quote, rects)
+    }
+
+    fun quickSaveHighlightDirect(page: Int, quote: String, rects: List<List<Float>>) {
+        val cleanQuote = quote.trim()
+        if (cleanQuote.isEmpty() || rects.isEmpty()) return
         val req = SaveAnnotationRequest(
-            page = selPage,
+            page = page,
             text = "高亮",
             color = appSettings.value.defaultHighlightColor,
-            quote = quote,
-            rects = rects
+            quote = cleanQuote,
+            rects = rects.take(120)
         )
         viewModelScope.launch {
             runCatching {

@@ -76,6 +76,8 @@ import site.sangyong.zhixu.core.ui.ZhixuLightButton
 import site.sangyong.zhixu.data.pdf.NativePdfDocument
 import site.sangyong.zhixu.data.prefs.AppSettings
 import site.sangyong.zhixu.data.prefs.PdfPagingMode
+import site.sangyong.zhixu.ui.paper.JetpackNativePdfView
+import site.sangyong.zhixu.ui.paper.JetpackPdfSupport
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -91,8 +93,14 @@ fun DeckPreviewScreen(
     appSettings: AppSettings = AppSettings(),
     onBack: () -> Unit
 ) {
-    val pdfDoc = remember(pdfFilePath) {
-        runCatching { NativePdfDocument(File(pdfFilePath)) }.getOrNull()
+    var jetpackPdfFailed by remember(pdfFilePath) { mutableStateOf(false) }
+    val useJetpackNativePdf = JetpackPdfSupport.isSupported() && !jetpackPdfFailed
+    val pdfDoc = remember(pdfFilePath, useJetpackNativePdf) {
+        if (!useJetpackNativePdf) {
+            runCatching { NativePdfDocument(File(pdfFilePath)) }.getOrNull()
+        } else {
+            null
+        }
     }
     DisposableEffect(pdfDoc) {
         onDispose { pdfDoc?.close() }
@@ -106,9 +114,12 @@ fun DeckPreviewScreen(
     }
 
     val scope = rememberCoroutineScope()
-    val totalPages = (pdfDoc?.pageCount ?: 1).coerceAtLeast(1)
+    var jetpackPageCount by remember(pdfFilePath) { mutableIntStateOf(1) }
+    val totalPages = (if (useJetpackNativePdf) jetpackPageCount else (pdfDoc?.pageCount ?: 1)).coerceAtLeast(1)
     var currentPage by remember(pdfFilePath) { mutableIntStateOf(1) }
     var programmaticNonce by remember(pdfFilePath) { mutableIntStateOf(0) }
+    var requestedZoom by remember(pdfFilePath) { mutableStateOf<Float?>(null) }
+    var zoomRequestNonce by remember(pdfFilePath) { mutableIntStateOf(0) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var activeZoomState by remember(pdfFilePath) { mutableStateOf<ZoomableState?>(null) }
     val density = LocalDensity.current
@@ -148,7 +159,7 @@ fun DeckPreviewScreen(
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = "原生 PDF 预览 · ${appSettings.pdfPagingMode.label}",
+                    text = if (useJetpackNativePdf) "系统原生 PDF 预览" else "原生 PDF 预览 · ${appSettings.pdfPagingMode.label}",
                     style = MaterialTheme.typography.labelSmall,
                     textAlign = TextAlign.Center
                 )
@@ -170,7 +181,20 @@ fun DeckPreviewScreen(
         ) {
             val widthPx = with(density) { maxWidth.toPx() }.roundToInt().coerceAtLeast(360)
 
-            when (appSettings.pdfPagingMode) {
+            if (useJetpackNativePdf) {
+                JetpackNativePdfView(
+                    pdfPath = pdfFilePath,
+                    currentPage = currentPage,
+                    programmaticPageNonce = programmaticNonce,
+                    requestedZoom = requestedZoom,
+                    zoomRequestNonce = zoomRequestNonce,
+                    onPageCountLoaded = { jetpackPageCount = it },
+                    onVisiblePageChanged = { if (currentPage != it) currentPage = it },
+                    onUnsupportedOrError = { jetpackPdfFailed = true },
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                when (appSettings.pdfPagingMode) {
                 PdfPagingMode.HORIZONTAL -> {
                     val pagerState = rememberPagerState(
                         initialPage = (currentPage - 1).coerceIn(0, totalPages - 1),
@@ -319,6 +343,7 @@ fun DeckPreviewScreen(
                     }
                 }
             }
+            }
         }
 
         ZhixuHairline()
@@ -398,19 +423,34 @@ fun DeckPreviewScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             ZhixuLightButton(
                                 onClick = {
-                                    scope.launch { runCatching { activeZoomState?.resetZoom() } }
+                                    if (useJetpackNativePdf) {
+                                        requestedZoom = 1.0f
+                                        zoomRequestNonce++
+                                    } else {
+                                        scope.launch { runCatching { activeZoomState?.resetZoom() } }
+                                    }
                                     showSettingsSheet = false
                                 }
                             ) { Text("适应屏幕", fontSize = 12.sp) }
                             ZhixuLightButton(
                                 onClick = {
-                                    scope.launch { runCatching { activeZoomState?.zoomTo(1.5f) } }
+                                    if (useJetpackNativePdf) {
+                                        requestedZoom = 1.5f
+                                        zoomRequestNonce++
+                                    } else {
+                                        scope.launch { runCatching { activeZoomState?.zoomTo(1.5f) } }
+                                    }
                                     showSettingsSheet = false
                                 }
                             ) { Text("1.5x 放大", fontSize = 12.sp) }
                             ZhixuLightButton(
                                 onClick = {
-                                    scope.launch { runCatching { activeZoomState?.zoomTo(2.0f) } }
+                                    if (useJetpackNativePdf) {
+                                        requestedZoom = 2.0f
+                                        zoomRequestNonce++
+                                    } else {
+                                        scope.launch { runCatching { activeZoomState?.zoomTo(2.0f) } }
+                                    }
                                     showSettingsSheet = false
                                 }
                             ) { Text("2.0x 特写", fontSize = 12.sp) }

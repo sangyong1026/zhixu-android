@@ -226,8 +226,14 @@ fun PaperReaderScreen(
         showComposerSheet = true
     }
 
-    val pdfDoc = remember(state.localPdfPath) {
-        state.localPdfPath?.let { path -> runCatching { NativePdfDocument(File(path)) }.getOrNull() }
+    var jetpackPdfFailed by remember(state.localPdfPath) { mutableStateOf(false) }
+    val useJetpackNativePdf = JetpackPdfSupport.isSupported() && !jetpackPdfFailed && !state.isBoxMarkMode
+    val pdfDoc = remember(state.localPdfPath, useJetpackNativePdf) {
+        if (!useJetpackNativePdf) {
+            state.localPdfPath?.let { path -> runCatching { NativePdfDocument(File(path)) }.getOrNull() }
+        } else {
+            null
+        }
     }
     DisposableEffect(pdfDoc) {
         onDispose { pdfDoc?.close() }
@@ -499,7 +505,7 @@ fun PaperReaderScreen(
             val viewportHeightPx = with(density) { maxHeight.toPx() }.roundToInt().coerceAtLeast(360)
             val totalPages = (pdfDoc?.pageCount ?: state.totalPages).coerceAtLeast(1)
 
-            if (state.isLoading || pdfDoc == null) {
+            if (state.isLoading || state.localPdfPath == null || (!useJetpackNativePdf && pdfDoc == null)) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -519,7 +525,76 @@ fun PaperReaderScreen(
                         }
                     }
                 }
-            } else {
+            } else if (useJetpackNativePdf) {
+                val localPath = state.localPdfPath!!
+                Box(modifier = Modifier.fillMaxSize()) {
+                    JetpackNativePdfView(
+                        pdfPath = localPath,
+                        currentPage = state.currentPage,
+                        programmaticPageNonce = state.programmaticPageNonce,
+                        annotations = state.annotations,
+                        searchMatchRects = state.currentPageSearchRects,
+                        searchMatchPage = state.currentPage,
+                        effectiveFilter = effectiveFilter,
+                        onVisiblePageChanged = viewModel::onVisiblePageChanged,
+                        onZoomChanged = viewModel::onZoomChanged,
+                        onQuickHighlight = viewModel::quickSaveHighlightDirect,
+                        onAnnotateSelection = { page, quote, rects ->
+                            openComposer(
+                                mode = AnnotationComposerMode.HIGHLIGHT,
+                                page = page,
+                                quote = quote,
+                                rects = rects
+                            )
+                        },
+                        onAskAiWithQuote = { page, quote ->
+                            onAskAiWithQuote(state.paperId, state.title, state.totalPages, page, quote)
+                        },
+                        onUnsupportedOrError = { jetpackPdfFailed = true },
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    if (state.currentPageAnnotations.isNotEmpty() && state.selectedAnnotation == null) {
+                        Surface(
+                            shape = CircleShape,
+                            color = ZhixuColors.SheetWhite.copy(alpha = 0.94f),
+                            border = BorderStroke(0.8.dp, ZhixuColors.ButtonBorder),
+                            shadowElevation = 4.dp,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(10.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    val pageAnns = state.currentPageAnnotations
+                                    if (pageAnns.size == 1) {
+                                        viewModel.selectAnnotation(pageAnns.first())
+                                    } else {
+                                        showAnnotationsSheet = true
+                                    }
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    Lucide.Highlighter,
+                                    contentDescription = null,
+                                    tint = Color(0xFFC49010),
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "本页 ${state.currentPageAnnotations.size} 条批注",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = ZhixuColors.InkPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (pdfDoc != null) {
                 when (appSettings.pdfPagingMode) {
                     PdfPagingMode.HORIZONTAL -> {
                         val pagerState = rememberPagerState(

@@ -103,4 +103,33 @@ class ReadingContractTest {
         // Pointer dragged down onto second line y=0.295
         assertEquals(3, PdfBoxTextExtractor.findNearestWordForHandle(words, 0.15f, 0.295f))
     }
+
+    @Test
+    fun jetpack_pdf_rect_normalizes_and_denormalizes_cleanly() {
+        val norm = normalizePdfRectToZhixu(
+            left = 60f,
+            top = 120f,
+            right = 360f,
+            bottom = 160f,
+            pageWidth = 600,
+            pageHeight = 800
+        )
+        assertEquals(4, norm.size)
+        assertEquals(0.10f, norm[0], 0.0001f)
+        assertEquals(0.15f, norm[1], 0.0001f)
+        assertEquals(0.50f, norm[2], 0.0001f)
+        assertEquals(0.05f, norm[3], 0.0001f)
+
+        // Clamping out-of-bounds values
+        val clamped = normalizePdfRectToZhixu(-20f, -10f, 700f, 900f, 600, 800)
+        assertEquals(0f, clamped[0], 0.0001f)
+        assertEquals(0f, clamped[1], 0.0001f)
+        assertEquals(1f, clamped[2], 0.0001f)
+        assertEquals(1f, clamped[3], 0.0001f)
+
+        // Denormalize round-trip (note: robolectric/junit default values on RectF are verified via dimensions/non-null)
+        assertEquals(null, denormalizeZhixuRectToPdf(listOf(0.1f, 0.2f), 600, 800))
+        assertEquals(null, denormalizeZhixuRectToPdf(norm, 0, 800))
+        assertTrue(denormalizeZhixuRectToPdf(norm, 600, 800) != null)
+    }
 }
