@@ -286,6 +286,7 @@ fun JetpackNativePdfView(
             PdfView(themedCtx).apply {
                 minZoom = 0.5f
                 maxZoom = 4.0f
+                forcedFastScrollVisibility = false
                 scrollStateChangedListener = object : PdfView.OnScrollStateChangedListener {
                     override fun onScrollStateChanged(x: Int, y: Int, isStable: Boolean) {
                         val doc = pdfDocument ?: return
@@ -405,6 +406,7 @@ fun JetpackNativePdfView(
                 lastAppliedDoc = doc
                 lastReportedPage[0] = currentPage.coerceIn(1, doc.pageCount.coerceAtLeast(1))
                 view.pdfDocument = doc
+                view.forcedFastScrollVisibility = false
                 if (currentPage > 1) {
                     val target0 = (currentPage - 1).coerceIn(0, (doc.pageCount - 1).coerceAtLeast(0))
                     programmaticSuppressUntilMs[0] = SystemClock.uptimeMillis() + 650L

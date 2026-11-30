@@ -701,7 +701,6 @@ fun SettingsScreen(
                     val originText = meta.serverOrigin.ifBlank { "https://zhixu.sangyong.site" }
                     Text("当前服务器：$originText", style = MaterialTheme.typography.bodySmall)
                     Text("网页安装入口：$originText/app", style = MaterialTheme.typography.bodySmall)
-                    Text("渲染引擎：原生 PdfRenderer + PDFBox（演示实时预览支持轻量内嵌视图）", style = MaterialTheme.typography.bodySmall)
 
                     when (val u = updateState) {
                         AppUpdateState.Idle -> Unit
