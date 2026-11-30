@@ -908,6 +908,7 @@ struct ZhixuLibraryView: View {
     @State private var newCategoryName = ""
     @State private var renamingRow: LibraryPaperRow? = nil
     @State private var renameDraft = ""
+    @State private var shareItem: ZhixuShareItem? = nil
 
     var body: some View {
         NavigationStack {
@@ -1005,30 +1006,41 @@ struct ZhixuLibraryView: View {
                                         } label: {
                                             if isDownloading {
                                                 ProgressView()
-                                                    .scaleEffect(0.8)
-                                                    .frame(width: 58, height: 30)
+                                                    .scaleEffect(0.75)
+                                                    .frame(width: 34, height: 34)
                                             } else {
-                                                Label(
-                                                    row.isOffline ? "已离线" : "离线",
-                                                    systemImage: row.isOffline ? "checkmark.circle.fill" : "arrow.down.circle"
-                                                )
-                                                .font(.system(size: 12, weight: .semibold))
-                                                .foregroundStyle(row.isOffline ? Color.zhixuLiveGreen : Color.zhixuInkPrimary)
-                                                .padding(.horizontal, 10)
-                                                .padding(.vertical, 6)
-                                                .background(
-                                                    row.isOffline ? Color.zhixuLiveGreenWash : Color.zhixuPanelBg,
-                                                    in: Capsule()
-                                                )
+                                                Image(systemName: row.isOffline ? "checkmark.circle.fill" : "arrow.down.circle")
+                                                    .font(.system(size: 16, weight: .semibold))
+                                                    .foregroundStyle(row.isOffline ? Color.zhixuLiveGreen : Color.zhixuInkMuted)
+                                                    .frame(width: 34, height: 34)
+                                                    .background(
+                                                        row.isOffline ? Color.zhixuLiveGreenWash : Color.zhixuPanelBg,
+                                                        in: Circle()
+                                                    )
                                             }
                                         }
                                         .buttonStyle(.plain)
+                                        .accessibilityLabel(row.isOffline ? "已缓存到本地" : "下载到本地")
                                     }
                                 }
                             }
                             .buttonStyle(.plain)
                             .padding(.horizontal, 16)
                             .contextMenu {
+                                Button {
+                                    store.bridge.ensurePaperReadablePathAsync(
+                                        paperId: row.paper.id,
+                                        fileUrl: row.paper.fileUrl,
+                                        onSuccess: { path in
+                                            if let url = ZhixuShareHelper.prepareSharePdfUrl(sourcePath: path, title: row.paper.title) {
+                                                Task { @MainActor in self.shareItem = ZhixuShareItem(items: [url]) }
+                                            }
+                                        },
+                                        onError: { _ in }
+                                    )
+                                } label: {
+                                    Label("分享 PDF", systemImage: "square.and.arrow.up")
+                                }
                                 Button {
                                     store.bridge.libraryController.toggleOffline(row: row)
                                 } label: {
@@ -1117,6 +1129,9 @@ struct ZhixuLibraryView: View {
             }
             .navigationDestination(for: PaperRoute.self) { route in
                 ZhixuPdfReaderView(store: store, route: route)
+            }
+            .sheet(item: $shareItem) { item in
+                ZhixuActivityShareSheet(items: item.items)
             }
         }
     }
@@ -2293,12 +2308,56 @@ struct ZhixuAccountSheetView: View {
     }
 }
 
-// MARK: - Native Apple PDFKit Reader
+// MARK: - Native UIActivityViewController Share Sheet
+
+struct ZhixuShareItem: Identifiable {
+    let id = UUID()
+    let items: [Any]
+}
+
+enum ZhixuShareHelper {
+    static func prepareSharePdfUrl(sourcePath: String, title: String) -> URL? {
+        let srcUrl = URL(fileURLWithPath: sourcePath)
+        guard FileManager.default.fileExists(atPath: srcUrl.path) else { return nil }
+        let cleaned = title
+            .replacingOccurrences(of: "[/\\\\:*?\"<>|\\n\\r]+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let baseName = cleaned.isEmpty ? "zhixu_paper" : String(cleaned.prefix(64))
+        let fileName = baseName.lowercased().hasSuffix(".pdf") ? baseName : "\(baseName).pdf"
+        let destDir = FileManager.default.temporaryDirectory.appendingPathComponent("zhixu_share", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
+            let destUrl = destDir.appendingPathComponent(fileName)
+            if FileManager.default.fileExists(atPath: destUrl.path) {
+                try FileManager.default.removeItem(at: destUrl)
+            }
+            try FileManager.default.copyItem(at: srcUrl, to: destUrl)
+            return destUrl
+        } catch {
+            return srcUrl
+        }
+    }
+}
+
+struct ZhixuActivityShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
+
+// MARK: - Native Apple PDFKit Reader (with Live Programmatic Sync Jump Support)
 
 struct PDFKitRepresentable: UIViewRepresentable {
     let filePath: String
     @Binding var currentPage: Int
     @Binding var pageCount: Int
+    var targetPage: Int = 1
+    var jumpNonce: Int = 0
+    var onUserPageChanged: ((Int, Int) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -2310,13 +2369,8 @@ struct PDFKitRepresentable: UIViewRepresentable {
         view.displayMode = .singlePageContinuous
         view.displayDirection = .vertical
         view.backgroundColor = UIColor.systemBackground
-        if let doc = PDFDocument(url: URL(fileURLWithPath: filePath)) {
-            view.document = doc
-            DispatchQueue.main.async {
-                pageCount = doc.pageCount
-                currentPage = 1
-            }
-        }
+        context.coordinator.loadDocumentIfNeeded(in: view, filePath: filePath, initialPage: targetPage)
+        context.coordinator.lastJumpNonce = jumpNonce
         NotificationCenter.default.addObserver(
             context.coordinator,
             selector: #selector(Coordinator.pageChanged(_:)),
@@ -2327,26 +2381,79 @@ struct PDFKitRepresentable: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: PDFView, context: Context) {
-        if uiView.document == nil, let doc = PDFDocument(url: URL(fileURLWithPath: filePath)) {
-            uiView.document = doc
-            DispatchQueue.main.async {
-                pageCount = doc.pageCount
-            }
+        context.coordinator.parent = self
+        let reloaded = context.coordinator.loadDocumentIfNeeded(in: uiView, filePath: filePath, initialPage: targetPage)
+        if !reloaded && (context.coordinator.lastJumpNonce != jumpNonce || context.coordinator.lastSyncedTargetPage != targetPage) {
+            context.coordinator.lastJumpNonce = jumpNonce
+            context.coordinator.jumpToPage(in: uiView, page1Based: targetPage)
         }
     }
 
     final class Coordinator: NSObject {
-        let parent: PDFKitRepresentable
-        init(_ parent: PDFKitRepresentable) { self.parent = parent }
+        var parent: PDFKitRepresentable
+        var loadedPath: String = ""
+        var lastJumpNonce: Int = -1
+        var lastSyncedTargetPage: Int = -1
+        var isProgrammaticJump: Bool = false
+
+        init(_ parent: PDFKitRepresentable) {
+            self.parent = parent
+        }
+
+        @discardableResult
+        func loadDocumentIfNeeded(in pdfView: PDFView, filePath: String, initialPage: Int) -> Bool {
+            guard loadedPath != filePath || pdfView.document == nil else { return false }
+            loadedPath = filePath
+            guard let doc = PDFDocument(url: URL(fileURLWithPath: filePath)) else { return false }
+            isProgrammaticJump = true
+            pdfView.document = doc
+            let clamped = max(1, min(initialPage, max(doc.pageCount, 1)))
+            lastSyncedTargetPage = clamped
+            if let page = doc.page(at: clamped - 1) {
+                pdfView.go(to: page)
+            }
+            DispatchQueue.main.async {
+                self.parent.pageCount = doc.pageCount
+                self.parent.currentPage = clamped
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                self.isProgrammaticJump = false
+            }
+            return true
+        }
+
+        func jumpToPage(in pdfView: PDFView, page1Based: Int) {
+            guard let doc = pdfView.document, doc.pageCount > 0 else { return }
+            let clamped = max(1, min(page1Based, doc.pageCount))
+            lastSyncedTargetPage = clamped
+            guard let target = doc.page(at: clamped - 1) else { return }
+            if let cur = pdfView.currentPage, doc.index(for: cur) + 1 == clamped {
+                return
+            }
+            isProgrammaticJump = true
+            pdfView.go(to: target)
+            DispatchQueue.main.async {
+                self.parent.currentPage = clamped
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                self.isProgrammaticJump = false
+            }
+        }
 
         @objc func pageChanged(_ notification: Notification) {
             guard let pdfView = notification.object as? PDFView,
                   let page = pdfView.currentPage,
                   let doc = pdfView.document else { return }
             let idx = doc.index(for: page) + 1
+            let total = doc.pageCount
+            let wasProgrammatic = isProgrammaticJump
             DispatchQueue.main.async {
                 self.parent.currentPage = idx
-                self.parent.pageCount = doc.pageCount
+                self.parent.pageCount = total
+                if !wasProgrammatic {
+                    self.lastSyncedTargetPage = idx
+                    self.parent.onUserPageChanged?(idx, total)
+                }
             }
         }
     }
@@ -2360,6 +2467,7 @@ struct ZhixuPdfReaderView: View {
     @State private var errorMsg: String? = nil
     @State private var currentPage: Int = 1
     @State private var pageCount: Int = 0
+    @State private var shareItem: ZhixuShareItem? = nil
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -2404,11 +2512,19 @@ struct ZhixuPdfReaderView: View {
         .toolbar {
             if let localPath {
                 ToolbarItem(placement: .topBarTrailing) {
-                    ShareLink(item: URL(fileURLWithPath: localPath)) {
+                    Button {
+                        if let url = ZhixuShareHelper.prepareSharePdfUrl(sourcePath: localPath, title: route.title) {
+                            shareItem = ZhixuShareItem(items: [url])
+                        }
+                    } label: {
                         Image(systemName: "square.and.arrow.up")
                     }
+                    .accessibilityLabel("分享 PDF")
                 }
             }
+        }
+        .sheet(item: $shareItem) { item in
+            ZhixuActivityShareSheet(items: item.items)
         }
         .onAppear {
             guard localPath == nil else { return }
@@ -2482,6 +2598,7 @@ struct ZhixuWebPreviewView: View {
     let bridge: ZhixuIosBridge
     let route: WebPreviewRoute
     @Environment(\.dismiss) private var dismiss
+    @State private var shareItem: ZhixuShareItem? = nil
 
     var body: some View {
         NavigationStack {
@@ -2489,20 +2606,124 @@ struct ZhixuWebPreviewView: View {
                 .navigationTitle(route.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        if let shareUrl = URL(string: route.url) {
+                            Button {
+                                shareItem = ZhixuShareItem(items: [route.title, shareUrl])
+                            } label: {
+                                Image(systemName: "square.and.arrow.up")
+                            }
+                        }
+                    }
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("完成") { dismiss() }
                     }
+                }
+                .sheet(item: $shareItem) { item in
+                    ZhixuActivityShareSheet(items: item.items)
                 }
         }
     }
 }
 
-// MARK: - Live Speaker View (Shared SpeakerController + Liquid Glass)
+// MARK: - Speaker HTML WebView (Sanitized + Live Anchor Sync + Font Scaling)
+
+struct SpeakerHtmlWebViewRepresentable: UIViewRepresentable {
+    let bridge: ZhixuIosBridge
+    let preparedHtml: String
+    let docKey: String
+    let isDark: Bool
+    let fontSp: Float
+    let activeAnchor: String?
+    let jumpNonce: Int
+    let scrollTopNonce: Int
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let webView = WKWebView()
+        webView.navigationDelegate = context.coordinator
+        webView.isOpaque = false
+        webView.backgroundColor = isDark ? UIColor(red: 0x1E / 255.0, green: 0x1C / 255.0, blue: 0x1A / 255.0, alpha: 1) : UIColor(red: 0xFA / 255.0, green: 0xF8 / 255.0, blue: 0xF4 / 255.0, alpha: 1)
+        context.coordinator.loadIfNeeded(in: webView, html: preparedHtml, key: docKey)
+        return webView
+    }
+
+    func updateUIView(_ uiView: WKWebView, context: Context) {
+        context.coordinator.parent = self
+        uiView.backgroundColor = isDark ? UIColor(red: 0x1E / 255.0, green: 0x1C / 255.0, blue: 0x1A / 255.0, alpha: 1) : UIColor(red: 0xFA / 255.0, green: 0xF8 / 255.0, blue: 0xF4 / 255.0, alpha: 1)
+        let reloaded = context.coordinator.loadIfNeeded(in: uiView, html: preparedHtml, key: docKey)
+        if !reloaded && context.coordinator.pageReady {
+            context.coordinator.applyFontIfNeeded(in: uiView, fontSp: fontSp)
+            context.coordinator.jumpAnchorIfNeeded(in: uiView, anchor: activeAnchor, jumpNonce: jumpNonce)
+            context.coordinator.scrollTopIfNeeded(in: uiView, scrollTopNonce: scrollTopNonce)
+        }
+    }
+
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        var parent: SpeakerHtmlWebViewRepresentable
+        var loadedKey: String = ""
+        var pageReady: Bool = false
+        var lastFontSp: Float = -1
+        var lastAnchorKey: String = ""
+        var lastScrollTopNonce: Int = 0
+
+        init(_ parent: SpeakerHtmlWebViewRepresentable) {
+            self.parent = parent
+        }
+
+        @discardableResult
+        func loadIfNeeded(in webView: WKWebView, html: String, key: String) -> Bool {
+            guard loadedKey != key else { return false }
+            loadedKey = key
+            pageReady = false
+            lastAnchorKey = ""
+            webView.loadHTMLString(html, baseURL: URL(string: "https://zhixu.local/speaker/"))
+            return true
+        }
+
+        func applyFontIfNeeded(in webView: WKWebView, fontSp: Float) {
+            guard abs(lastFontSp - fontSp) > 0.1 else { return }
+            lastFontSp = fontSp
+            let pct = Int(max(75, min(165, ((fontSp / 18.0) * 100.0).rounded())))
+            let js = "document.documentElement.style.fontSize='\(pct)%';document.body.style.webkitTextSizeAdjust='\(pct)%';"
+            webView.evaluateJavaScript(js, completionHandler: nil)
+        }
+
+        func jumpAnchorIfNeeded(in webView: WKWebView, anchor: String?, jumpNonce: Int) {
+            guard let anchor, !anchor.isEmpty else { return }
+            let key = "\(anchor)#\(jumpNonce)"
+            guard lastAnchorKey != key else { return }
+            lastAnchorKey = key
+            let js = parent.bridge.buildSpeakerAnchorScrollJs(anchorId: anchor)
+            webView.evaluateJavaScript(js, completionHandler: nil)
+        }
+
+        func scrollTopIfNeeded(in webView: WKWebView, scrollTopNonce: Int) {
+            guard scrollTopNonce > 0, lastScrollTopNonce != scrollTopNonce else { return }
+            lastScrollTopNonce = scrollTopNonce
+            webView.evaluateJavaScript(parent.bridge.buildSpeakerScrollTopJs(), completionHandler: nil)
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            pageReady = true
+            lastFontSp = -1
+            applyFontIfNeeded(in: webView, fontSp: parent.fontSp)
+            jumpAnchorIfNeeded(in: webView, anchor: parent.activeAnchor, jumpNonce: parent.jumpNonce)
+        }
+    }
+}
+
+// MARK: - Live Speaker View (Full Android-parity Source Switcher + Live Sync)
 
 struct ZhixuSpeakerView: View {
     let bridge: ZhixuIosBridge
     let route: SpeakerRoute
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var sessionBridge: IosSpeakerSessionBridge? = nil
     @State private var stateStream: CancellableStream? = nil
@@ -2511,71 +2732,695 @@ struct ZhixuSpeakerView: View {
     @State private var fontSp: Float = 19.0
     @State private var pdfPage: Int = 1
     @State private var pdfCount: Int = 0
+    @State private var auxExpanded: Bool = true
+    @State private var showSourceSheet: Bool = false
+    @State private var showSettingsSheet: Bool = false
+    @State private var htmlScrollTopNonce: Int = 0
+    @State private var cachedHtmlPath: String = ""
+    @State private var cachedRawHtml: String = ""
+
+    private func formatShortTag(_ format: String?) -> String {
+        switch format?.lowercased() {
+        case "pdf": return "PDF"
+        case "html": return "HTML"
+        case "docx": return "Word"
+        case "markdown": return "MD"
+        case "text": return "TXT"
+        default: return "内置"
+        }
+    }
+
+    private func syncBadgeInfo(_ state: SpeakerState) -> (String, Color) {
+        switch state.syncBadgeMode {
+        case .live: return ("跟随电脑", .zhixuLiveGreen)
+        case .paused: return ("同步已暂停", .zhixuPausedAmber)
+        case .freeBrowse: return ("自由浏览", .zhixuPausedAmber)
+        case .independent: return ("独立阅读", .zhixuInkMuted)
+        case .ended: return ("演示已结束", .zhixuInkMuted)
+        default: return ("同步中", .zhixuLiveGreen)
+        }
+    }
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                Color.zhixuPaperBg.ignoresSafeArea()
-
-                if let src = speakerState?.selectedSource, src.isPdf, let path = speakerState?.localPdfPath, !path.isEmpty {
-                    PDFKitRepresentable(filePath: path, currentPage: $pdfPage, pageCount: $pdfCount)
-                } else if let src = speakerState?.selectedSource, src.isHtmlDocument, let path = speakerState?.localHtmlPath, !path.isEmpty {
-                    WKWebViewRepresentable(bridge: bridge, url: nil, localFilePath: path)
-                } else if let speakerState {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 14) {
-                            if let title = speakerState.currentSlide?.title, !title.isEmpty {
-                                Text(title)
-                                    .font(.zhixuSerif(CGFloat(fontSp + 3), weight: .bold))
-                                    .foregroundStyle(Color.zhixuInkPrimary)
-                            }
-                            let notes = speakerState.currentSlide?.notes.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                            Text(notes.isEmpty ? "本页暂无讲稿备注。" : notes)
-                                .font(.system(size: CGFloat(fontSp)))
-                                .lineSpacing(CGFloat(fontSp) * 0.45)
-                                .foregroundStyle(notes.isEmpty ? Color.zhixuInkMuted : Color.zhixuInkPrimary)
-                        }
-                        .padding(20)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+        VStack(spacing: 0) {
+            // 1. Compact Top Bar
+            HStack(spacing: 8) {
+                Button {
+                    dismiss()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 15, weight: .semibold))
+                        Text("返回")
+                            .font(.system(size: 14, weight: .medium))
                     }
-                } else {
-                    ProgressView().tint(Color.zhixuCinnabar)
+                    .foregroundStyle(Color.zhixuInkPrimary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 8)
+                }
+                .buttonStyle(.plain)
+
+                Spacer()
+
+                Text("演讲讲稿")
+                    .font(.zhixuSerif(17, weight: .bold))
+                    .foregroundStyle(Color.zhixuInkPrimary)
+                    .lineLimit(1)
+
+                Spacer()
+
+                HStack(spacing: 4) {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) { auxExpanded.toggle() }
+                    } label: {
+                        Image(systemName: auxExpanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(Color.zhixuInkMuted)
+                            .frame(width: 34, height: 34)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        showSettingsSheet = true
+                    } label: {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(Color.zhixuInkPrimary)
+                            .frame(width: 34, height: 34)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
-            .navigationTitle(speakerState?.notes?.title.isEmpty == false ? (speakerState?.notes?.title ?? route.title) : route.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("关闭") { dismiss() }
+            .padding(.horizontal, 10)
+            .frame(height: 48)
+            .background(Color.zhixuPaperBg)
+
+            Divider().overlay(Color.zhixuHairline)
+
+            // 2. Collapsible Auxiliary Header (Sync Status + Source Switcher Bar)
+            if auxExpanded, let state = speakerState {
+                VStack(spacing: 0) {
+                    // Row A: Sync status + Independent/Follow toggle
+                    HStack(spacing: 10) {
+                        let (statusText, statusColor) = syncBadgeInfo(state)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(statusColor)
+                                    .frame(width: 7, height: 7)
+                                Text(statusText)
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundStyle(statusColor)
+                            }
+                            Text(state.notes?.title.isEmpty == false ? (state.notes?.title ?? route.title) : route.title)
+                                .font(.system(size: 12))
+                                .foregroundStyle(Color.zhixuInkMuted)
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                        if state.selectedSource != nil && state.hasAnyMapping && !state.ended {
+                            Button {
+                                sessionBridge?.controller.toggleIndependentReading()
+                            } label: {
+                                Text(state.independentReading ? "恢复按页跟随" : "独立阅读")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(state.independentReading ? Color.zhixuCinnabar : Color.zhixuInkPrimary)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(
+                                        state.independentReading ? Color.zhixuRedWash : Color.zhixuPanelBg,
+                                        in: RoundedRectangle(cornerRadius: 8)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8)
+                                            .stroke(state.independentReading ? Color.zhixuRedWashBorder : Color.zhixuHairline, lineWidth: 0.7)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(Color.zhixuPaperBg)
+
+                    Divider().overlay(Color.zhixuHairline)
+
+                    // Row B: Source Switcher Bar (Built-in / HTML / PDF / Word / MD)
+                    Button {
+                        if !state.ended && state.notes != nullNotes {
+                            showSourceSheet = true
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            let src = state.selectedSource
+                            let isPdf = src?.isPdf == true
+                            Text(formatShortTag(src?.format))
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundStyle(isPdf ? Color.zhixuCinnabar : Color.zhixuInkPrimary)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(isPdf ? Color.zhixuRedWash : Color.zhixuSheetWhite, in: RoundedRectangle(cornerRadius: 6))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .stroke(isPdf ? Color.zhixuRedWashBorder : Color.zhixuHairline, lineWidth: 0.7)
+                                )
+
+                            Text(src?.name ?? "稿件内置讲稿")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(Color.zhixuInkPrimary)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+
+                            HStack(spacing: 3) {
+                                Text("切换来源")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(Color.zhixuInkMuted)
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(Color.zhixuInkMuted)
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 44)
+                        .background(Color.zhixuPanelBg)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    Divider().overlay(Color.zhixuHairline)
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    let live = speakerState?.live ?? false
-                    let ended = speakerState?.ended ?? false
-                    let pageNum = Int((speakerState?.localSlideIndex ?? 0) + 1)
-                    let totalNum = Int(max(speakerState?.totalSlides ?? 1, 1))
-                    ZhixuPillBadge(
-                        label: ended ? "已结束" : (live ? "同步中 \(pageNum)/\(totalNum)" : "已暂停"),
-                        background: live ? .zhixuLiveGreenWash : .zhixuPausedAmberWash,
-                        foreground: live ? .zhixuLiveGreen : .zhixuPausedAmber
-                    )
+            }
+
+            // 3. Notice Banner (Ended / OfflinePaused / UnmappedSource / UnmappedSlide)
+            if let notice = speakerState?.activeNotice {
+                let isAmber = notice is SpeakerNotice.OfflinePaused
+                let isQuiet = notice is SpeakerNotice.Ended
+                let bg: Color = isAmber ? .zhixuPausedAmberWash : (isQuiet ? .zhixuPanelBg : .zhixuRedWash)
+                let fg: Color = isAmber ? .zhixuPausedAmber : (isQuiet ? .zhixuInkMuted : .zhixuCinnabar)
+                HStack(spacing: 8) {
+                    Image(systemName: isAmber ? "wifi.slash" : "exclamationmark.circle")
+                        .font(.system(size: 13))
+                        .foregroundStyle(fg)
+                    Text(notice.text)
+                        .font(.system(size: 12))
+                        .foregroundStyle(fg)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if notice.dismissible {
+                        Button {
+                            sessionBridge?.controller.dismissUnmappedNotice()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(fg)
+                                .frame(width: 28, height: 28)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(bg)
+                Divider().overlay(Color.zhixuHairline)
+            }
+
+            // 4. Main Reading Viewport + Floating Return-to-Desktop Capsule
+            ZStack(alignment: .bottomTrailing) {
+                Color.zhixuPaperBg
+
+                if let state = speakerState {
+                    speakerViewport(state: state)
+
+                    if state.showReturnFab {
+                        Button {
+                            sessionBridge?.controller.resumeFollowingDesktop()
+                        } label: {
+                            Label("回到电脑第 \(state.desktopSlideIndex + 1) 页", systemImage: "arrow.uturn.backward")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 15)
+                                .padding(.vertical, 10)
+                                .background(Color.zhixuCinnabar, in: Capsule())
+                                .shadow(color: Color.black.opacity(0.18), radius: 8, x: 0, y: 3)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.trailing, 14)
+                        .padding(.bottom, 14)
+                    }
+                } else {
+                    VStack {
+                        Spacer()
+                        ProgressView().tint(Color.zhixuCinnabar)
+                        Spacer()
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            // 5. Bottom Prev / Dual Page Counter / Next Bar
+            if let state = speakerState, !(state.isHtmlMode && state.isEffectivelyIndependent) {
+                Divider().overlay(Color.zhixuHairline)
+                speakerBottomBar(state: state)
+            }
+        }
+        .background(Color.zhixuPaperBg.ignoresSafeArea())
+        .sheet(isPresented: $showSourceSheet) {
+            if let state = speakerState {
+                sourcePickerSheet(state: state)
+                    .presentationDetents([.medium, .large])
+            }
+        }
+        .sheet(isPresented: $showSettingsSheet) {
+            if let state = speakerState {
+                readingSettingsSheet(state: state)
+                    .presentationDetents([.height(230)])
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                sessionBridge?.controller.startPolling()
+                sessionBridge?.controller.forcePollNow()
+            } else if phase == .background {
+                sessionBridge?.controller.stopPolling()
             }
         }
         .onAppear {
+            UIApplication.shared.isIdleTimerDisabled = true
             let sb = bridge.createSpeakerSessionBridge(sid: route.sid)
             sessionBridge = sb
             stateStream = sb.observeState { next in
-                Task { @MainActor in self.speakerState = next }
+                Task { @MainActor in
+                    self.speakerState = next
+                    if let path = next.localHtmlPath, !path.isEmpty, path != self.cachedHtmlPath {
+                        self.cachedHtmlPath = path
+                        self.cachedRawHtml = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+                    }
+                }
             }
             fontStream = sb.observeFontSp { next in
                 Task { @MainActor in self.fontSp = next.floatValue }
             }
             sb.controller.startPolling()
+            sb.controller.forcePollNow()
         }
         .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
             stateStream?.cancel()
             fontStream?.cancel()
             sessionBridge?.clear()
+        }
+    }
+
+    private var nullNotes: SpeakerNotesResponse? { nil }
+
+    @ViewBuilder
+    private func speakerViewport(state: SpeakerState) -> some View {
+        if state.isLoadingNotes && state.notes == nil {
+            VStack {
+                Spacer()
+                ProgressView().tint(Color.zhixuCinnabar)
+                Spacer()
+            }
+            .frame(maxWidth: .infinity)
+        } else if state.isUnsupportedFormatMode {
+            VStack(spacing: 12) {
+                Text("当前格式暂不支持直接阅读")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Color.zhixuInkPrimary)
+                Text("当前来源「\(state.selectedSource?.name ?? "")」请切换为 PDF、HTML 或内置讲稿。")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Color.zhixuInkMuted)
+                    .multilineTextAlignment(.center)
+                Button("切换讲稿来源") { showSourceSheet = true }
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color.zhixuCinnabar)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(Color.zhixuRedWash, in: Capsule())
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if state.isHtmlMode {
+            if let err = state.htmlLoadError, state.localHtmlPath == nil {
+                VStack(spacing: 12) {
+                    Text(err)
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color.zhixuCinnabar)
+                        .multilineTextAlignment(.center)
+                    Button("重试读取") { sessionBridge?.controller.retryLoadSource() }
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color.zhixuCinnabar)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(Color.zhixuRedWash, in: Capsule())
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if state.localHtmlPath == nil || cachedRawHtml.isEmpty {
+                VStack {
+                    Spacer()
+                    ProgressView().tint(Color.zhixuCinnabar)
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity)
+            } else {
+                let isDark = colorScheme == .dark
+                let prepared = bridge.prepareSpeakerHtml(rawHtml: cachedRawHtml, isDark: isDark)
+                SpeakerHtmlWebViewRepresentable(
+                    bridge: bridge,
+                    preparedHtml: prepared,
+                    docKey: "\(cachedHtmlPath)_\(isDark)",
+                    isDark: isDark,
+                    fontSp: fontSp,
+                    activeAnchor: state.isEffectivelyIndependent ? nil : state.activeHtmlAnchor,
+                    jumpNonce: Int(state.htmlJumpNonce),
+                    scrollTopNonce: htmlScrollTopNonce
+                )
+            }
+        } else if state.isPdfMode {
+            if let err = state.pdfLoadError, state.localPdfPath == nil {
+                VStack(spacing: 12) {
+                    Text(err)
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color.zhixuCinnabar)
+                        .multilineTextAlignment(.center)
+                    Button("重试读取") { sessionBridge?.controller.retryLoadSource() }
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color.zhixuCinnabar)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(Color.zhixuRedWash, in: Capsule())
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let path = state.localPdfPath, !path.isEmpty {
+                PDFKitRepresentable(
+                    filePath: path,
+                    currentPage: $pdfPage,
+                    pageCount: $pdfCount,
+                    targetPage: Int(state.documentPage),
+                    jumpNonce: Int(state.scrollResetNonce),
+                    onUserPageChanged: { page1, total in
+                        sessionBridge?.controller.onPdfPageScrolled(
+                            page1Based: Int32(page1),
+                            totalPdfPages: KotlinInt(int: Int32(total))
+                        )
+                    }
+                )
+            } else {
+                VStack {
+                    Spacer()
+                    ProgressView().tint(Color.zhixuCinnabar)
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity)
+            }
+        } else {
+            // Built-in speaker notes
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    ZhixuEditorialCard {
+                        VStack(alignment: .leading, spacing: 12) {
+                            let slideTitle = state.currentSlide?.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                            Text((slideTitle?.isEmpty == false ? slideTitle! : "第 \(state.localSlideIndex + 1) 页"))
+                                .font(.zhixuSerif(CGFloat(fontSp + 1), weight: .bold))
+                                .foregroundStyle(Color.zhixuInkPrimary)
+
+                            let notes = state.currentSlide?.notes.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                            Text(notes.isEmpty ? "这一页暂无讲稿。" : notes)
+                                .font(.system(size: CGFloat(fontSp)))
+                                .lineSpacing(CGFloat(fontSp) * 0.5)
+                                .foregroundStyle(notes.isEmpty ? Color.zhixuInkMuted : Color.zhixuInkPrimary)
+
+                            if let next = state.nextSlide {
+                                Divider().overlay(Color.zhixuHairline).padding(.top, 4)
+                                Text("下一页")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(Color.zhixuInkMuted)
+                                Text(next.title.isEmpty ? "第 \(state.localSlideIndex + 2) 页" : next.title)
+                                    .font(.system(size: 13.5, weight: .medium))
+                                    .foregroundStyle(Color.zhixuInkPrimary)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, 12)
+                .padding(.bottom, 84)
+            }
+        }
+    }
+
+    private func speakerBottomBar(state: SpeakerState) -> some View {
+        let isIndependentPdf = state.isPdfMode && state.isEffectivelyIndependent
+        let currentIdx = isIndependentPdf ? Int(state.documentPage) - 1 : Int(state.localSlideIndex)
+        let totalCnt = isIndependentPdf ? max(Int(state.selectedSource?.pages?.intValue ?? 1), 1) : max(Int(state.totalSlides), 1)
+
+        return HStack {
+            Button {
+                sessionBridge?.controller.movePage(delta: -1)
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "chevron.left")
+                    Text("上一页")
+                }
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(currentIdx > 0 ? Color.zhixuInkPrimary : Color.zhixuInkSubtle)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Color.zhixuSheetWhite, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.zhixuHairline, lineWidth: 0.7))
+            }
+            .disabled(currentIdx <= 0)
+            .buttonStyle(.plain)
+
+            Spacer()
+
+            VStack(spacing: 2) {
+                if isIndependentPdf {
+                    Text("PDF \(state.documentPage) / \(totalCnt)")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(Color.zhixuInkPrimary)
+                } else {
+                    Text("演示 \(state.localSlideIndex + 1) / \(max(state.totalSlides, 1))")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(Color.zhixuInkPrimary)
+                    if state.isPdfMode {
+                        Text("PDF \(state.documentPage) / \(max(state.selectedSource?.pages?.intValue ?? 1, 1))")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(Color.zhixuInkMuted)
+                    }
+                }
+            }
+
+            Spacer()
+
+            Button {
+                sessionBridge?.controller.movePage(delta: 1)
+            } label: {
+                HStack(spacing: 4) {
+                    Text("下一页")
+                    Image(systemName: "chevron.right")
+                }
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(currentIdx < totalCnt - 1 ? Color.zhixuInkPrimary : Color.zhixuInkSubtle)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Color.zhixuSheetWhite, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.zhixuHairline, lineWidth: 0.7))
+            }
+            .disabled(currentIdx >= totalCnt - 1)
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color.zhixuPanelBg)
+    }
+
+    private func sourcePickerSheet(state: SpeakerState) -> some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("点选即切换讲稿来源，支持内置提纲、PDF 与 HTML/Word/MD 文档")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.zhixuInkMuted)
+                        .padding(.horizontal, 4)
+
+                    // Built-in option
+                    sourceChoiceRow(
+                        tag: "内置",
+                        isPdf: false,
+                        title: "稿件内置讲稿",
+                        subtitle: "\(max(state.totalSlides, 1)) 页逐页提纲 · 可跟随电脑",
+                        isCurrent: state.selectedSourceId.isEmpty,
+                        enabled: true
+                    ) {
+                        sessionBridge?.controller.selectSource(sourceId: "")
+                        showSourceSheet = false
+                    }
+
+                    // Attached sources (PDF, HTML, Word, MD, TXT)
+                    ForEach(state.notes?.sources ?? [], id: \.id) { src in
+                        let isCurrent = src.id == state.selectedSourceId
+                        let supported = src.isSupportedFormat
+                        let sub: String = {
+                            if !supported { return "暂不支持此格式，请在电脑端切换为其他讲稿" }
+                            var parts: [String] = []
+                            if let p = src.pages { parts.append("\(p.intValue) 页") }
+                            parts.append(src.hasAnyMapping ? "可跟随电脑" : "独立阅读")
+                            return parts.joined(separator: " · ")
+                        }()
+                        sourceChoiceRow(
+                            tag: formatShortTag(src.format),
+                            isPdf: src.isPdf,
+                            title: src.name,
+                            subtitle: sub,
+                            isCurrent: isCurrent,
+                            enabled: supported
+                        ) {
+                            sessionBridge?.controller.selectSource(sourceId: src.id)
+                            showSourceSheet = false
+                        }
+                    }
+                }
+                .padding(16)
+            }
+            .background(Color.zhixuPaperBg.ignoresSafeArea())
+            .navigationTitle("选择讲稿来源")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { showSourceSheet = false }
+                }
+            }
+        }
+    }
+
+    private func sourceChoiceRow(
+        tag: String,
+        isPdf: Bool,
+        title: String,
+        subtitle: String,
+        isCurrent: Bool,
+        enabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(alignment: .top, spacing: 10) {
+                Text(tag)
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(isPdf && enabled ? Color.zhixuCinnabar : Color.zhixuInkPrimary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(isPdf && enabled ? Color.zhixuRedWash : Color.zhixuSheetWhite, in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(isPdf && enabled ? Color.zhixuRedWashBorder : Color.zhixuHairline, lineWidth: 0.7))
+                    .padding(.top, 2)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(enabled ? Color.zhixuInkPrimary : Color.zhixuInkSubtle)
+                        .multilineTextAlignment(.leading)
+                    Text(subtitle)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(enabled ? Color.zhixuInkMuted : Color.zhixuInkSubtle)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if isCurrent {
+                    HStack(spacing: 3) {
+                        Image(systemName: "checkmark")
+                        Text("当前")
+                    }
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundStyle(Color.zhixuCinnabar)
+                    .padding(.top, 2)
+                }
+            }
+            .padding(12)
+            .background(
+                (isCurrent ? Color.zhixuRedWash : (enabled ? Color.zhixuPanelBg : Color.zhixuPaperBg)),
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(isCurrent ? Color.zhixuRedWashBorder : Color.zhixuHairline, lineWidth: 0.9)
+            )
+        }
+        .disabled(!enabled)
+        .buttonStyle(.plain)
+    }
+
+    private func readingSettingsSheet(state: SpeakerState) -> some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 14) {
+                if !state.isPdfMode {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text(state.isHtmlMode ? "文档讲稿正文字号" : "内置讲稿正文字号")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(Color.zhixuInkPrimary)
+                            Spacer()
+                            Text("\(Int(fontSp.rounded()))pt")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(Color.zhixuCinnabar)
+                        }
+                        HStack(spacing: 10) {
+                            Button("A− 缩小") {
+                                sessionBridge?.controller.adjustBuiltinFont(deltaSp: -1.0)
+                            }
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(Color.zhixuInkPrimary)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(Color.zhixuSheetWhite, in: RoundedRectangle(cornerRadius: 10))
+                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.zhixuHairline, lineWidth: 0.7))
+
+                            Button("A+ 放大") {
+                                sessionBridge?.controller.adjustBuiltinFont(deltaSp: 1.0)
+                            }
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(Color.zhixuInkPrimary)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(Color.zhixuSheetWhite, in: RoundedRectangle(cornerRadius: 10))
+                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.zhixuHairline, lineWidth: 0.7))
+
+                            if state.isHtmlMode {
+                                Button("回到顶部") {
+                                    htmlScrollTopNonce += 1
+                                    showSettingsSheet = false
+                                }
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(Color.zhixuCinnabar)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(Color.zhixuRedWash, in: RoundedRectangle(cornerRadius: 10))
+                            }
+                        }
+                    }
+                    .padding(14)
+                    .background(Color.zhixuPanelBg, in: RoundedRectangle(cornerRadius: 12))
+                } else {
+                    Text("PDF 讲稿支持双指缩放与上下连续滚动；电脑翻页时将自动定位到对应讲稿页。")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color.zhixuInkMuted)
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.zhixuPanelBg, in: RoundedRectangle(cornerRadius: 12))
+                }
+                Spacer()
+            }
+            .padding(16)
+            .background(Color.zhixuPaperBg.ignoresSafeArea())
+            .navigationTitle("阅读设置")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { showSettingsSheet = false }
+                }
+            }
         }
     }
 }

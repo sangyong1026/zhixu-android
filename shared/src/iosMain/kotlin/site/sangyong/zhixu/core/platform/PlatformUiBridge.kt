@@ -1,3 +1,5 @@
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+
 package site.sangyong.zhixu.core.platform
 
 import androidx.compose.foundation.background
@@ -22,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -31,8 +34,23 @@ import androidx.compose.ui.window.DialogProperties
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Share2
 import com.composables.icons.lucide.X
+import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.usePinned
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Image
+import platform.Foundation.NSData
+import platform.Foundation.NSTemporaryDirectory
 import platform.Foundation.NSURL
+import platform.Foundation.dataWithBytes
+import platform.Foundation.writeToFile
+import platform.UIKit.UIActivityViewController
 import platform.UIKit.UIApplication
+import platform.UIKit.UIViewController
+import platform.UIKit.UIWindow
+import platform.UIKit.UIWindowScene
+import platform.UIKit.popoverPresentationController
 import site.sangyong.zhixu.core.theme.ZhixuColors
 import site.sangyong.zhixu.core.ui.ZhixuHairline
 import site.sangyong.zhixu.core.ui.ZhixuIconButton
@@ -53,6 +71,28 @@ actual fun renderPlatformLatexImage(
     colorArgb: Int
 ): ImageBitmap? = null
 
+private fun findTopViewController(): UIViewController? {
+    val scenes = UIApplication.sharedApplication.connectedScenes
+    var root: UIViewController? = null
+    for (scene in scenes) {
+        val windowScene = scene as? UIWindowScene ?: continue
+        val windows = windowScene.windows
+        for (w in windows) {
+            val win = w as? UIWindow ?: continue
+            if (win.isKeyWindow() && win.rootViewController != null) {
+                root = win.rootViewController
+                break
+            }
+        }
+        if (root != null) break
+    }
+    var current = root
+    while (current?.presentedViewController != null) {
+        current = current.presentedViewController
+    }
+    return current
+}
+
 @Composable
 actual fun rememberVisualPngSharer(): suspend (
     title: String,
@@ -61,7 +101,38 @@ actual fun rememberVisualPngSharer(): suspend (
     density: Float,
     isDark: Boolean
 ) -> Unit = remember {
-    { _, _, _, _, _ -> }
+    { title, _, image, _, _ ->
+        runCatching {
+            val pngBytes = withContext(Dispatchers.Default) {
+                val skiaBitmap = image.asSkiaBitmap()
+                val skiaImage = Image.makeFromBitmap(skiaBitmap)
+                skiaImage.encodeToData(EncodedImageFormat.PNG)?.bytes
+            } ?: return@runCatching
+
+            val safeTitle = title
+                .replace(Regex("[/\\\\:*?\"<>|\\s]+"), "_")
+                .trim('_')
+                .take(40)
+                .ifBlank { "zhixu_visual" }
+            val tempDir = NSTemporaryDirectory().trimEnd('/')
+            val filePath = "$tempDir/${safeTitle}.png"
+            val nsData = pngBytes.usePinned { pinned ->
+                NSData.dataWithBytes(pinned.addressOf(0), pngBytes.size.toULong())
+            }
+            nsData.writeToFile(filePath, atomically = true)
+
+            withContext(Dispatchers.Main) {
+                val topVc = findTopViewController() ?: return@withContext
+                val fileUrl = NSURL.fileURLWithPath(filePath)
+                val activity = UIActivityViewController(
+                    activityItems = listOf(fileUrl),
+                    applicationActivities = null
+                )
+                activity.popoverPresentationController?.sourceView = topVc.view
+                topVc.presentViewController(activity, animated = true, completion = null)
+            }
+        }
+    }
 }
 
 @Composable

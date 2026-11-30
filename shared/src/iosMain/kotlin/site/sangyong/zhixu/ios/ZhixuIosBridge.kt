@@ -26,6 +26,7 @@ import site.sangyong.zhixu.ui.library.LibraryUiState
 import site.sangyong.zhixu.ui.login.LoginController
 import site.sangyong.zhixu.ui.login.LoginUiState
 import site.sangyong.zhixu.ui.speaker.SpeakerController
+import site.sangyong.zhixu.ui.speaker.SpeakerHtmlSanitizer
 import site.sangyong.zhixu.ui.speaker.SpeakerState
 
 data class IosPresentationItem(
@@ -370,6 +371,15 @@ class ZhixuIosBridge {
 
     fun createSpeakerSessionBridge(sid: String): IosSpeakerSessionBridge =
         IosSpeakerSessionBridge(sid = sid, gateway = gateway)
+
+    fun prepareSpeakerHtml(rawHtml: String, isDark: Boolean): String =
+        SpeakerHtmlSanitizer.prepareDocumentHtml(rawHtml, isDark)
+
+    fun buildSpeakerAnchorScrollJs(anchorId: String): String =
+        SpeakerHtmlSanitizer.buildAnchorScrollJs(anchorId)
+
+    fun buildSpeakerScrollTopJs(): String =
+        SpeakerHtmlSanitizer.buildScrollTopJs()
 }
 
 private fun <T> observeFlow(
