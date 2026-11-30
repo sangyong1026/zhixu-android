@@ -14,7 +14,8 @@
 | `kmp-phase0-decouple` (`b59c274`) | Phase 0 标签 | 清理核心逻辑内 JVM / Android 强耦合（`BigDecimal`、`URI`、`Character`、`String.format`、`System.currentTimeMillis`）。 |
 | `kmp-phase1-shared-core` (`398acb6`) | Phase 1 标签 | 引入 `gradle/libs.versions.toml` 与 `:shared` KMP 模块（Android / Desktop JVM / iOS Arm64 & Simulator），迁移全部模型、状态机、解析器、SSE 与 Ktor 3 客户端。 |
 | `kmp-phase2-compose-ui` (`65ff976`) | Phase 2 标签 | 在 `:shared` 启用 Compose Multiplatform `1.7.3`，迁移主题、公共组件、Markdown 渲染与 A2UI v1–v4 全部原生卡片（图表/流程图改为跨平台 `TextMeasurer` 绘制），真机实测零回归。 |
-| `kmp-phase2.5-domain` | Phase 2.5A 标签 | 建立 `ZhixuGateway` 跨平台领域契约，迁移 `AgentSessionCoordinator`（1,570+ 行流式/SSE/A2UI/后台恢复）及 Login / Account / Home / Library / Speaker 五大核心 Controller 至 `shared/src/commonMain`。 |
+| `kmp-phase2.5-domain` (`7bc9a54`) | Phase 2.5A 标签 | 建立 `ZhixuGateway` 跨平台领域契约，迁移 `AgentSessionCoordinator`（1,570+ 行流式/SSE/A2UI/后台恢复）及 Login / Account / Home / Library / Speaker 五大核心 Controller 至 `shared/src/commonMain`。 |
+| `feat/kmp-phase3-ios` / `kmp-phase3-ios-mvp` | Phase 3 iOS MVP | 实现 iOS Ktor 3 `ZhixuIosGateway`（Cookie/CSRF 持久化 + SSE + 本地缓存）、Compose Multiplatform 四栏主界面与 Apple 原生 `PDFKit` / `WKWebView`，建立 `iosApp/ZhixuIOS.xcodeproj` 并通过 `xcodebuild` 真机 `arm64` 构建验证。 |
 
 ### 一键回退命令
 ```bash
@@ -84,7 +85,7 @@ zhixu_android/
   - `:shared:desktopTest`：6 passed, 0 failed, 0 skipped（含 `AgentSessionCoordinator` 实时 SSE `delta` 去重 + `surface_status` + `createSurface` 替换测试、`LoginController`、`LibraryController`）
   - `:app:testDebugUnitTest`：76 passed, 0 failed, 1 skipped (`LiveBackendContractTest`)
   - `:app:assembleRelease`（含 `checkReleaseDuplicateClasses` 与 `lintVitalRelease`）：成功生成签名 Release APK（23 MB）
-- [ ] **Phase 3 (`iosApp`)**：本机安装完整 Xcode 后验证 `:shared:linkDebugFrameworkIosSimulatorArm64`，创建 `iosApp` SwiftUI 宿主工程并接入 `PDFKit`、`WKWebView`、`SwiftMath`、APNs 与 TestFlight。
+- [x] **Phase 3 MVP (`kmp-phase3-ios-mvp`)**：Xcode 27.2（`iOS 27.2 SDK`）下完成 `:shared:embedAndSignAppleFrameworkForXcode` 链接与 `iosApp/ZhixuIOS.xcodeproj` 真机 `arm64` 端到端编译（`** BUILD SUCCEEDED **`），内置 `ZhixuIosGateway`（Ktor Darwin + `NSUserDefaults` Cookie/CSRF + SSE + `NSFileManager` 离线缓存）、共享 Compose Multiplatform 四栏界面（登录/首页/资料库/AI 助手含 A2UI v1–v4/我的）以及 Apple 原生 `PDFKit` / `WKWebView` 桥接。
 
 ---
 

@@ -6,7 +6,10 @@
 /build/
 /app/build/
 /shared/build/
+/iosApp/build/
 **/build/
+xcuserdata/
+*.xcuserstate
 .DS_Store
 captures/
 *.apk

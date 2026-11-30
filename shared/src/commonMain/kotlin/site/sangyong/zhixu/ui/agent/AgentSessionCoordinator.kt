@@ -16,6 +16,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import site.sangyong.zhixu.core.platform.platformRandomUuid
+import site.sangyong.zhixu.core.util.currentEpochMillis
 import site.sangyong.zhixu.data.model.AGENT_VISUAL_INTENT_FLOWCHART
 import site.sangyong.zhixu.data.model.AgentAnnotationSelection
 import site.sangyong.zhixu.data.model.AgentContextWindowDto
@@ -1205,7 +1206,7 @@ class AgentSessionCoordinator(
                     taskId = summary.id,
                     title = summary.title.ifBlank { "AI 任务进行中" },
                     stageLabel = "正在处理",
-                    startedAtMs = System.currentTimeMillis(),
+                    startedAtMs = currentEpochMillis(),
                     serverElapsedSec = 0
                 )
             )
