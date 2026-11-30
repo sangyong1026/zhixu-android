@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import ZhixuShared
 
 extension Color {
     init(hex: UInt32, alpha: Double = 1.0) {
@@ -32,8 +33,10 @@ extension Color {
     static let zhixuRedWashBorder = zhixuDynamic(light: 0xE9C7C0, dark: 0x63322B)
     static let zhixuLiveGreen = zhixuDynamic(light: 0x2E6F4E, dark: 0x4CAF7D)
     static let zhixuLiveGreenWash = zhixuDynamic(light: 0xEAF3EE, dark: 0x172920)
+    static let zhixuLiveGreenBorder = zhixuDynamic(light: 0xBDDAC9, dark: 0x2A5940)
     static let zhixuPausedAmber = zhixuDynamic(light: 0x8D4A10, dark: 0xE09F52)
     static let zhixuPausedAmberWash = zhixuDynamic(light: 0xFBF1E6, dark: 0x2B2116)
+    static let zhixuPausedAmberBorder = zhixuDynamic(light: 0xE7C9A4, dark: 0x5C4324)
 }
 
 extension Font {
@@ -80,16 +83,19 @@ extension View {
 
 struct ZhixuEditorialCard<Content: View>: View {
     var highlightBorder: Bool = false
+    var borderColor: Color? = nil
     @ViewBuilder let content: () -> Content
 
     var body: some View {
+        let resolvedBorder = borderColor ?? (highlightBorder ? Color.zhixuRedWashBorder : Color.zhixuHairline)
+        let resolvedWidth: CGFloat = (borderColor != nil || highlightBorder) ? 1.0 : 0.7
         content()
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color.zhixuSheetWhite, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(highlightBorder ? Color.zhixuRedWashBorder : Color.zhixuHairline, lineWidth: highlightBorder ? 1.0 : 0.7)
+                    .stroke(resolvedBorder, lineWidth: resolvedWidth)
             )
             .shadow(color: Color.black.opacity(0.04), radius: 6, x: 0, y: 2)
     }
@@ -226,5 +232,108 @@ struct ZhixuBrandBadge: View {
         }
         .frame(width: width, height: height)
         .accessibilityLabel("知序标志")
+    }
+}
+
+// MARK: - Authenticated Image Cache & Loader (Ktor Cookie-backed)
+
+private final class ZhixuMemoryImageCache {
+    static let shared = ZhixuMemoryImageCache()
+    private let cache = NSCache<NSString, UIImage>()
+
+    private init() {
+        cache.countLimit = 120
+        cache.totalCostLimit = 64 * 1024 * 1024
+    }
+
+    func image(for key: String) -> UIImage? {
+        cache.object(forKey: key as NSString)
+    }
+
+    func set(_ image: UIImage, for key: String) {
+        cache.setObject(image, forKey: key as NSString)
+    }
+}
+
+struct ZhixuAuthImage<Placeholder: View>: View {
+    let bridge: ZhixuIosBridge
+    let url: String
+    @ViewBuilder let placeholder: () -> Placeholder
+
+    @State private var loadedImage: UIImage? = nil
+    @State private var loadedKey: String = ""
+
+    var body: some View {
+        ZStack {
+            if let img = loadedImage ?? ZhixuMemoryImageCache.shared.image(for: url) {
+                Image(uiImage: img)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                placeholder()
+            }
+        }
+        .clipped()
+        .onAppear { loadIfNeeded() }
+        .onChange(of: url) { _, _ in
+            loadedImage = nil
+            loadedKey = ""
+            loadIfNeeded()
+        }
+    }
+
+    private func loadIfNeeded() {
+        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, loadedKey != trimmed else { return }
+        if let cached = ZhixuMemoryImageCache.shared.image(for: trimmed) {
+            loadedImage = cached
+            loadedKey = trimmed
+            return
+        }
+        loadedKey = trimmed
+        bridge.loadAuthImagePathAsync(
+            rawUrl: trimmed,
+            onSuccess: { path in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    guard let uiImg = UIImage(contentsOfFile: path) else { return }
+                    ZhixuMemoryImageCache.shared.set(uiImg, for: trimmed)
+                    DispatchQueue.main.async {
+                        if self.loadedKey == trimmed {
+                            self.loadedImage = uiImg
+                        }
+                    }
+                }
+            },
+            onError: {}
+        )
+    }
+}
+
+struct ZhixuPaperThumbnail: View {
+    let bridge: ZhixuIosBridge
+    let thumbnailUrl: String
+    let pages: Int32
+    var width: CGFloat = 62
+
+    var body: some View {
+        let height = width * (136.0 / 96.0)
+        ZStack {
+            Color.white
+            Text("\(pages)P")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(Color.zhixuInkSubtle)
+            if !thumbnailUrl.isEmpty {
+                ZhixuAuthImage(bridge: bridge, url: thumbnailUrl) {
+                    Color.clear
+                }
+            }
+        }
+        .frame(width: width, height: height)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(Color.zhixuHairline, lineWidth: 0.7)
+        )
+        .shadow(color: Color.black.opacity(0.06), radius: 3, x: 0, y: 1.5)
     }
 }

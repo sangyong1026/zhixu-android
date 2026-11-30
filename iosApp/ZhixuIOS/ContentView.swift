@@ -6,7 +6,6 @@ private enum RootTab: Hashable {
     case library
     case presentations
     case agent
-    case account
 }
 
 struct ContentView: View {
@@ -50,10 +49,20 @@ struct ContentView: View {
 
     @ViewBuilder
     private var mainTabShell: some View {
+        let homeView = ZhixuHomeView(
+            store: store,
+            activeSpeaker: $activeSpeaker,
+            onOpenLibraryTab: { selectedTab = .library },
+            onOpenAgentTask: { taskId in
+                store.bridge.agentCoordinator.openBannerTask(taskId: taskId)
+                selectedTab = .agent
+            }
+        )
+
         if #available(iOS 26.0, *) {
             TabView(selection: $selectedTab) {
                 Tab("首页", systemImage: "house", value: RootTab.home) {
-                    ZhixuHomeView(store: store, activeSpeaker: $activeSpeaker)
+                    homeView
                 }
                 Tab("资料库", systemImage: "books.vertical", value: RootTab.library) {
                     ZhixuLibraryView(store: store)
@@ -64,14 +73,11 @@ struct ContentView: View {
                 Tab("AI 助手", systemImage: "sparkles", value: RootTab.agent) {
                     ZhixuAgentView(store: store)
                 }
-                Tab("我的", systemImage: "person", value: RootTab.account) {
-                    ZhixuAccountView(store: store)
-                }
             }
             .zhixuMinimizeTabBarOnScroll()
         } else {
             TabView(selection: $selectedTab) {
-                ZhixuHomeView(store: store, activeSpeaker: $activeSpeaker)
+                homeView
                     .tabItem { Label("首页", systemImage: "house") }
                     .tag(RootTab.home)
                 ZhixuLibraryView(store: store)
@@ -83,9 +89,6 @@ struct ContentView: View {
                 ZhixuAgentView(store: store)
                     .tabItem { Label("AI 助手", systemImage: "sparkles") }
                     .tag(RootTab.agent)
-                ZhixuAccountView(store: store)
-                    .tabItem { Label("我的", systemImage: "person") }
-                    .tag(RootTab.account)
             }
         }
     }

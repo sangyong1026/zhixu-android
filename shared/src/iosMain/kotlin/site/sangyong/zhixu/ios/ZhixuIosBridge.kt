@@ -9,10 +9,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import site.sangyong.zhixu.data.model.ActiveSpeakerSession
+import site.sangyong.zhixu.data.model.PaperDto
+import site.sangyong.zhixu.data.model.ReadingOverviewResponse
+import site.sangyong.zhixu.data.model.researchLayoutDisplayName
 import site.sangyong.zhixu.data.repository.CancellableStream
 import site.sangyong.zhixu.data.repository.PreparedUploadFile
 import site.sangyong.zhixu.ui.account.AccountController
 import site.sangyong.zhixu.ui.account.AccountUiState
+import site.sangyong.zhixu.ui.agent.AgentPageRangeParser
 import site.sangyong.zhixu.ui.agent.AgentSessionCoordinator
 import site.sangyong.zhixu.ui.agent.AgentUiState
 import site.sangyong.zhixu.ui.home.HomeController
@@ -26,12 +30,15 @@ import site.sangyong.zhixu.ui.speaker.SpeakerState
 
 data class IosPresentationItem(
     val id: String,
+    val targetId: String,
     val kind: String, // "published" | "draft"
     val title: String,
     val topic: String,
     val date: String,
     val statusLabel: String,
+    val coverUrl: String,
     val previewUrl: String,
+    val pdfExportable: Boolean,
     val liveSession: ActiveSpeakerSession? = null
 )
 
@@ -40,6 +47,12 @@ data class IosPresentationsState(
     val isRefreshing: Boolean = false,
     val items: List<IosPresentationItem> = emptyList(),
     val error: String? = null
+)
+
+data class IosLocalUploadItem(
+    val localPath: String,
+    val displayName: String,
+    val mimeType: String?
 )
 
 class IosSpeakerSessionBridge(
@@ -84,6 +97,7 @@ class ZhixuIosBridge {
                 libraryController.refresh(initial = true)
                 accountController.refresh()
                 refreshPresentations(initial = true)
+                agentCoordinator.bootstrapIfNeeded(forceSessionRefresh = false)
             }
             onResult(ok)
         }
@@ -115,31 +129,39 @@ class ZhixuIosBridge {
                 val studio = studioDef.await()
 
                 val sessionByTarget = sessions.associateBy { "${it.kind}:${it.target}" }
+                val matById = mats.associateBy { it.id }
                 val cards = mutableListOf<IosPresentationItem>()
                 val seenMatIds = mutableSetOf<String>()
 
                 studio?.items?.forEach { s ->
                     if (s.kind == "published") seenMatIds.add(s.id)
                     if (s.materialId.isNotEmpty()) seenMatIds.add(s.materialId)
+                    val matchingMat = matById[s.materialId]
+                    val rawCover = s.thumbnailUrl?.takeIf { it.isNotBlank() } ?: matchingMat?.coverUrl.orEmpty()
+                    val resolvedCover = if (rawCover.isNotBlank()) gateway.client.resolveUrl(rawCover) else ""
                     val targetUrl = when {
-                        !s.publishedUrl.isNullOrBlank() -> gateway.client.resolveUrl(s.publishedUrl)
+                        s.kind == "published" && !s.publishedUrl.isNullOrBlank() -> gateway.client.resolveUrl(s.publishedUrl)
+                        s.kind == "published" && !matchingMat?.url.isNullOrBlank() -> gateway.client.resolveUrl(matchingMat!!.url)
                         s.kind == "draft" -> "$origin/api/editor/decks/${s.id}/preview"
                         else -> "$origin/materials/${s.id}/"
                     }
-                    val status = when {
-                        s.hasUnpublishedChanges -> "有未发布修改"
-                        s.kind == "draft" -> "草稿"
-                        else -> "已发布"
+                    val status = if (s.kind == "draft") {
+                        if (s.hasPublished || s.hasUnpublishedChanges) "草稿（有未发布更新）" else "草稿"
+                    } else {
+                        "已发布"
                     }
                     cards.add(
                         IosPresentationItem(
                             id = "${s.kind}:${s.id}",
+                            targetId = s.id,
                             kind = s.kind,
                             title = s.title.ifBlank { "未命名演示" },
-                            topic = s.topic,
-                            date = "",
+                            topic = s.topic.ifBlank { "未分类" },
+                            date = matchingMat?.date.orEmpty(),
                             statusLabel = status,
+                            coverUrl = resolvedCover,
                             previewUrl = targetUrl,
+                            pdfExportable = s.pdfExportable,
                             liveSession = sessionByTarget["${s.kind}:${s.id}"]
                         )
                     )
@@ -147,21 +169,25 @@ class ZhixuIosBridge {
 
                 mats.forEach { m ->
                     if (m.id in seenMatIds) return@forEach
+                    val resolvedCover = if (m.coverUrl.isNotBlank()) gateway.client.resolveUrl(m.coverUrl) else ""
                     val targetUrl = if (m.url.isNotBlank()) gateway.client.resolveUrl(m.url) else "$origin/materials/${m.id}/"
                     cards.add(
                         IosPresentationItem(
                             id = "published:${m.id}",
+                            targetId = m.id,
                             kind = "published",
                             title = m.title.ifBlank { "未命名演示" },
-                            topic = m.topic,
+                            topic = m.topic.ifBlank { "未分类" },
                             date = m.date,
                             statusLabel = "已发布",
+                            coverUrl = resolvedCover,
                             previewUrl = targetUrl,
+                            pdfExportable = m.pdfExportable,
                             liveSession = sessionByTarget["published:${m.id}"]
                         )
                     )
                 }
-                cards
+                cards.sortedByDescending { it.liveSession != null }
             }.onSuccess { cards ->
                 _presentationsState.value = IosPresentationsState(
                     isLoading = false,
@@ -179,19 +205,123 @@ class ZhixuIosBridge {
         }
     }
 
+    fun resolvePresentationPreviewAsync(
+        item: IosPresentationItem,
+        onReady: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        mainScope.launch {
+            runCatching {
+                val rawUrl = if (item.kind == "draft") {
+                    gateway.createDraftPreview(item.targetId).url
+                } else {
+                    item.previewUrl
+                }
+                if (rawUrl.isBlank()) throw IllegalStateException("该演示文稿暂不支持实时预览。")
+                gateway.client.resolveUrl(rawUrl)
+            }.onSuccess(onReady).onFailure { err ->
+                onError(gateway.formatError(err))
+            }
+        }
+    }
+
+    fun loadAuthImagePathAsync(
+        rawUrl: String,
+        onSuccess: (String) -> Unit,
+        onError: () -> Unit
+    ) {
+        if (rawUrl.isBlank()) {
+            onError()
+            return
+        }
+        mainScope.launch {
+            runCatching {
+                gateway.ensureAuthImageCachedPath(rawUrl)
+            }.onSuccess(onSuccess).onFailure {
+                onError()
+            }
+        }
+    }
+
+    fun loadSessionCookiesAsync(onResult: (List<IosCookieSnapshot>) -> Unit) {
+        mainScope.launch {
+            val list = runCatching { gateway.snapshotSessionCookies() }.getOrDefault(emptyList())
+            onResult(list)
+        }
+    }
+
+    fun loadAttachmentOverviewAsync(
+        onSuccess: (ReadingOverviewResponse) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        mainScope.launch {
+            runCatching { gateway.getReadingOverview() }
+                .onSuccess(onSuccess)
+                .onFailure { err -> onError(gateway.formatError(err)) }
+        }
+    }
+
+    fun attachPaperWhole(paper: PaperDto) {
+        agentCoordinator.updatePaperPages(
+            paperId = paper.id,
+            title = paper.title,
+            totalPages = paper.pages,
+            pages = emptyList()
+        )
+    }
+
+    fun applyPaperPageRange(paper: PaperDto, rangeText: String): String? {
+        val parsed = AgentPageRangeParser.parse(rangeText, paper.pages)
+        return parsed.fold(
+            onSuccess = { pages ->
+                agentCoordinator.updatePaperPages(
+                    paperId = paper.id,
+                    title = paper.title,
+                    totalPages = paper.pages,
+                    pages = pages
+                )
+                null
+            },
+            onFailure = { err ->
+                err.message ?: "页码格式不正确，例如：1-3, 5, 8-10"
+            }
+        )
+    }
+
+    fun formatPaperPages(pages: List<Int>): String = AgentPageRangeParser.format(pages)
+
+    fun layoutDisplayName(layout: String): String = researchLayoutDisplayName(layout)
+
+    fun formatFileBytes(bytes: Long): String {
+        val safe = bytes.coerceAtLeast(0L)
+        return when {
+            safe < 1024L -> "$safe B"
+            safe < 1024L * 1024L -> "${(safe * 10L / 1024L) / 10.0} KB"
+            else -> "${(safe * 10L / (1024L * 1024L)) / 10.0} MB"
+        }
+    }
+
     fun uploadAgentAttachmentFromPath(
         localPath: String,
         displayName: String,
         mimeType: String?
     ) {
+        uploadAgentAttachmentsFromPaths(
+            listOf(IosLocalUploadItem(localPath = localPath, displayName = displayName, mimeType = mimeType))
+        )
+    }
+
+    fun uploadAgentAttachmentsFromPaths(items: List<IosLocalUploadItem>) {
+        if (items.isEmpty()) return
         agentCoordinator.uploadAndAttachPrepared(
-            itemCount = 1,
+            itemCount = items.size,
             startNewIfBusy = false,
-            prepareAt = {
+            prepareAt = { idx ->
+                val it = items[idx]
                 PreparedUploadFile(
-                    localPath = localPath,
-                    displayName = displayName,
-                    mimeType = mimeType
+                    localPath = it.localPath,
+                    displayName = it.displayName,
+                    mimeType = it.mimeType
                 )
             },
             cleanup = {}

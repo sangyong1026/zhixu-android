@@ -151,12 +151,30 @@ private class IosPersistedCookieStorage(
         defaults.removeObjectForKey(KEY_COOKIES)
     }
 
+    suspend fun snapshotAll(): List<IosCookieSnapshot> = mutex.withLock {
+        cookies.values.map { c ->
+            IosCookieSnapshot(
+                name = c.name,
+                value = c.value,
+                domain = c.domain,
+                path = c.path
+            )
+        }
+    }
+
     override fun close() {}
 
     companion object {
         private const val KEY_COOKIES = "zhixu_ios_cookies_v1"
     }
 }
+
+data class IosCookieSnapshot(
+    val name: String,
+    val value: String,
+    val domain: String,
+    val path: String
+)
 
 class ZhixuIosGateway : ZhixuGateway {
     private val defaults = NSUserDefaults.standardUserDefaults
@@ -356,6 +374,23 @@ class ZhixuIosGateway : ZhixuGateway {
         writeBytesToPath(path, bytes)
         return path
     }
+
+    suspend fun ensureAuthImageCachedPath(rawUrl: String): String {
+        val resolved = client.resolveUrl(rawUrl)
+        val dir = cachesSubdir("auth_images")
+        var hash = 0x811c9dc5u
+        for (ch in resolved) {
+            hash = (hash xor ch.code.toUInt()) * 0x01000193u
+        }
+        val path = "$dir/img_${hash.toString(16)}_${resolved.length}.bin"
+        if (fileExistsAndNonEmpty(path)) return path
+        val bytes = client.downloadBytes(resolved)
+        if (bytes.size <= 16) throw IllegalStateException("Empty image response")
+        writeBytesToPath(path, bytes)
+        return path
+    }
+
+    suspend fun snapshotSessionCookies(): List<IosCookieSnapshot> = cookieStorage.snapshotAll()
 
     private fun paperOfflinePath(paperId: String): String =
         "${cachesSubdir("offline_papers")}/${safeId(paperId)}.pdf"
