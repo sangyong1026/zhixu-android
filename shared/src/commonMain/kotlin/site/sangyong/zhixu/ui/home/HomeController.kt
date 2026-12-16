@@ -2,6 +2,7 @@ package site.sangyong.zhixu.ui.home
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -29,13 +30,16 @@ data class HomeUiState(
 
 class HomeController(
     private val repo: ZhixuGateway,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    autoRefresh: Boolean = true
 ) {
     private val _uiState = MutableStateFlow(HomeUiState())
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
     init {
-        refresh(initial = true)
+        if (autoRefresh) {
+            refresh(initial = true)
+        }
     }
 
     fun refresh(initial: Boolean = false) {
@@ -50,11 +54,11 @@ class HomeController(
             try {
                 val baseUrl = repo.currentOrigin()
                 val username = repo.currentUsername().orEmpty()
-                val activeDef = async { runCatching { repo.getActiveSpeakerSessions() }.getOrDefault(emptyList()) }
-                val readingDef = async { repo.getReadingOverview() }
-
-                val sessions = activeDef.await()
-                val overview = readingDef.await()
+                val (sessions, overview) = coroutineScope {
+                    val activeDef = async { runCatching { repo.getActiveSpeakerSessions() }.getOrDefault(emptyList()) }
+                    val readingDef = async { repo.getReadingOverview() }
+                    activeDef.await() to readingDef.await()
+                }
                 val catMap: Map<String, String> = overview.categories.associate { it.id to it.name }
 
                 val sortedPapers = overview.papers.sortedWith(

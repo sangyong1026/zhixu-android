@@ -47,13 +47,16 @@ data class LibraryUiState(
 
 class LibraryController(
     private val repo: ZhixuGateway,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    autoRefresh: Boolean = true
 ) {
     private val _uiState = MutableStateFlow(LibraryUiState())
     val uiState: StateFlow<LibraryUiState> = _uiState.asStateFlow()
 
     init {
-        refresh(initial = true)
+        if (autoRefresh) {
+            refresh(initial = true)
+        }
     }
 
     fun refresh(initial: Boolean = false) {

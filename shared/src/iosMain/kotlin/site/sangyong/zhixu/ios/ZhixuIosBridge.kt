@@ -1,9 +1,11 @@
 package site.sangyong.zhixu.ios
 
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -129,7 +131,8 @@ class IosSpeakerSessionBridge(
     sid: String,
     gateway: ZhixuIosGateway
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val uncaughtHandler = CoroutineExceptionHandler { _, _ -> }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + uncaughtHandler)
     val controller = SpeakerController(sid = sid, repo = gateway, scope = scope)
 
     fun observeState(onChange: (SpeakerState) -> Unit): CancellableStream =
@@ -147,12 +150,13 @@ class IosSpeakerSessionBridge(
  * Unified KMP bridge for SwiftUI (iOS 27 Liquid Glass shell).
  */
 class ZhixuIosBridge {
-    private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val uncaughtHandler = CoroutineExceptionHandler { _, _ -> }
+    private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + uncaughtHandler)
 
     val gateway = ZhixuIosGateway()
     val loginController = LoginController(repo = gateway, scope = mainScope)
-    val homeController = HomeController(repo = gateway, scope = mainScope)
-    val libraryController = LibraryController(repo = gateway, scope = mainScope)
+    val homeController = HomeController(repo = gateway, scope = mainScope, autoRefresh = false)
+    val libraryController = LibraryController(repo = gateway, scope = mainScope, autoRefresh = false)
     val accountController = AccountController(repo = gateway, scope = mainScope)
     val agentCoordinator = AgentSessionCoordinator(repo = gateway, scope = mainScope)
 
@@ -190,13 +194,12 @@ class ZhixuIosBridge {
             )
             runCatching {
                 val origin = gateway.currentOrigin()
-                val activeDef = async { runCatching { gateway.getActiveSpeakerSessions() }.getOrDefault(emptyList()) }
-                val matsDef = async { gateway.getMaterials() }
-                val studioDef = async { gateway.getStudioIfAllowed() }
-
-                val sessions = activeDef.await()
-                val mats = matsDef.await()
-                val studio = studioDef.await()
+                val (sessions, mats, studio) = coroutineScope {
+                    val activeDef = async { runCatching { gateway.getActiveSpeakerSessions() }.getOrDefault(emptyList()) }
+                    val matsDef = async { gateway.getMaterials() }
+                    val studioDef = async { gateway.getStudioIfAllowed() }
+                    Triple(activeDef.await(), matsDef.await(), studioDef.await())
+                }
 
                 val sessionByTarget = sessions.associateBy { "${it.kind}:${it.target}" }
                 val matById = mats.associateBy { it.id }

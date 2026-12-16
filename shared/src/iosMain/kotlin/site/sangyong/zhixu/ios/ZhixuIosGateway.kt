@@ -7,6 +7,7 @@ import io.ktor.http.Cookie
 import io.ktor.http.Url
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -187,7 +188,7 @@ data class IosCookieSnapshot(
 
 class ZhixuIosGateway : ZhixuGateway {
     private val defaults = NSUserDefaults.standardUserDefaults
-    private val sseScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val sseScope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, _ -> })
 
     private var cachedBaseUrl: String = defaults.stringForKey(KEY_BASE_URL)
         ?.takeIf { it.isNotBlank() && it != "https://www.sangyong.site" }
