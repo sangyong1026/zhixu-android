@@ -19,15 +19,18 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
+import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.Response
 import okhttp3.sse.EventSource
 import okhttp3.sse.EventSourceListener
 import okhttp3.sse.EventSources
+import okio.BufferedSink
 import retrofit2.HttpException
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
@@ -35,6 +38,8 @@ import site.sangyong.zhixu.data.model.AgentContextWindowDto
 import site.sangyong.zhixu.data.model.AgentFileDto
 import site.sangyong.zhixu.data.model.AgentSseEvent
 import site.sangyong.zhixu.data.model.ApiErrorResponse
+import site.sangyong.zhixu.data.model.CreateDraftResponse
+import site.sangyong.zhixu.data.model.DraftUploadResponse
 import site.sangyong.zhixu.data.prefs.AppPreferences
 import site.sangyong.zhixu.data.prefs.StoredCookie
 import java.io.File
@@ -282,6 +287,11 @@ class ZhixuNetworkClient(
         .readTimeout(0, TimeUnit.SECONDS)
         .build()
 
+    private val longUploadOkHttpClient: OkHttpClient = okHttpClient.newBuilder()
+        .writeTimeout(10, TimeUnit.MINUTES)
+        .readTimeout(3, TimeUnit.MINUTES)
+        .build()
+
     private val retrofit: Retrofit = Retrofit.Builder()
         .baseUrl("https://zhixu.sangyong.site/")
         .client(okHttpClient)
@@ -289,6 +299,11 @@ class ZhixuNetworkClient(
         .build()
 
     val api: ZhixuApi = retrofit.create(ZhixuApi::class.java)
+
+    private val longUploadApi: ZhixuApi = retrofit.newBuilder()
+        .client(longUploadOkHttpClient)
+        .build()
+        .create(ZhixuApi::class.java)
 
     suspend fun downloadToFile(relativeOrFullUrl: String, destFile: File): File =
         downloadToFileWithProgress(relativeOrFullUrl, destFile) { _, _ -> }
@@ -349,6 +364,42 @@ class ZhixuNetworkClient(
         val mediaType = (mimeType?.takeIf { it.isNotBlank() } ?: "application/octet-stream").toMediaType()
         val part = MultipartBody.Part.createFormData("file", safeName, file.asRequestBody(mediaType))
         return api.uploadAgentFile(part)
+    }
+
+    suspend fun createEmptyDraft(): CreateDraftResponse =
+        api.createDraft(JsonObject(emptyMap()))
+
+    suspend fun uploadDraftFile(
+        draftId: String,
+        file: File,
+        displayFileName: String,
+        mimeType: String?,
+        presentation: Boolean,
+        onUploadProgress: (bytesWritten: Long, totalBytes: Long) -> Unit = { _, _ -> }
+    ): DraftUploadResponse = withContext(Dispatchers.IO) {
+        val safeName = displayFileName.replace("/", "_").replace("\\", "_").take(160).ifBlank {
+            if (presentation) "presentation.pdf" else "attachment.bin"
+        }
+        val sizeBytes = file.length()
+        if (presentation) {
+            validatePresentationImportFile(safeName, sizeBytes)?.let { throw IllegalArgumentException(it) }
+        } else {
+            require(sizeBytes > 0L) { "所选文件为空，无法上传。" }
+            require(sizeBytes <= PRESENTATION_MAX_UPLOAD_BYTES) { "单个文件大小不能超过 200 MB。" }
+        }
+        val inferredMime = mimeType?.takeIf { it.isNotBlank() } ?: when {
+            safeName.lowercase().endsWith(".pdf") -> "application/pdf"
+            safeName.lowercase().endsWith(".ppt") -> "application/vnd.ms-powerpoint"
+            safeName.lowercase().endsWith(".pptx") -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+            else -> "application/octet-stream"
+        }
+        val reqBody = ProgressFileRequestBody(
+            file = file,
+            mediaType = inferredMime.toMediaType(),
+            onProgress = onUploadProgress
+        )
+        val part = MultipartBody.Part.createFormData("file", safeName, reqBody)
+        longUploadApi.uploadDraftFile(draftId = draftId, file = part, presentation = presentation)
     }
 
     fun openAgentStream(
@@ -451,10 +502,31 @@ class ZhixuNetworkClient(
 
     companion object {
         const val AGENT_MAX_FILE_BYTES: Long = 10L * 1024L * 1024L
+        const val PRESENTATION_MAX_UPLOAD_BYTES: Long = 200L * 1024L * 1024L
         val AGENT_ALLOWED_EXTENSIONS: Set<String> = setOf(
             ".pdf", ".docx", ".xlsx", ".csv", ".tsv", ".txt", ".md", ".json",
             ".zip", ".py", ".png", ".jpg", ".jpeg", ".webp", ".pptx"
         )
+        val PRESENTATION_IMPORT_EXTENSIONS: Set<String> = setOf(".pdf", ".ppt", ".pptx")
+
+        fun isSupportedPresentationImportFile(displayFileName: String): Boolean {
+            val dot = displayFileName.lastIndexOf('.')
+            val ext = if (dot >= 0) displayFileName.substring(dot).lowercase() else ""
+            return ext in PRESENTATION_IMPORT_EXTENSIONS
+        }
+
+        fun validatePresentationImportFile(displayFileName: String, sizeBytes: Long): String? {
+            if (!isSupportedPresentationImportFile(displayFileName)) {
+                return "仅支持导入 .pdf、.ppt 或 .pptx 文件。"
+            }
+            if (sizeBytes <= 0L) {
+                return "所选文件为空，请重新选择。"
+            }
+            if (sizeBytes > PRESENTATION_MAX_UPLOAD_BYTES) {
+                return "文件大小超过 200 MB 上限，请压缩或拆分后再上传。"
+            }
+            return null
+        }
     }
 
     private fun parseDetailFromJson(raw: String): String? = parseErrorBody(raw)?.first
@@ -473,5 +545,37 @@ class ZhixuNetworkClient(
                 ?: obj?.get("code")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
             detail to code
         }.getOrNull()
+    }
+}
+
+private class ProgressFileRequestBody(
+    private val file: File,
+    private val mediaType: MediaType,
+    private val onProgress: (bytesWritten: Long, totalBytes: Long) -> Unit
+) : RequestBody() {
+    override fun contentType(): MediaType = mediaType
+
+    override fun contentLength(): Long = file.length()
+
+    override fun writeTo(sink: BufferedSink) {
+        val total = file.length().coerceAtLeast(1L)
+        val buffer = ByteArray(64 * 1024)
+        var written = 0L
+        var lastReported = 0L
+        file.inputStream().use { input ->
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                sink.write(buffer, 0, read)
+                written += read
+                if (written - lastReported >= 128L * 1024L || written >= total) {
+                    lastReported = written
+                    onProgress(written, total)
+                }
+            }
+        }
+        if (lastReported < written) {
+            onProgress(written, total)
+        }
     }
 }

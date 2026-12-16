@@ -30,9 +30,11 @@ import site.sangyong.zhixu.data.model.AttachSourceResponse
 import site.sangyong.zhixu.data.model.CategoryDto
 import site.sangyong.zhixu.data.model.ClassifyRequest
 import site.sangyong.zhixu.data.model.CreateCategoryRequest
+import site.sangyong.zhixu.data.model.CreateDraftResponse
 import site.sangyong.zhixu.data.model.DeckHistoryRequest
 import site.sangyong.zhixu.data.model.DeckPreviewResponse
 import site.sangyong.zhixu.data.model.DeleteCategoryResponse
+import site.sangyong.zhixu.data.model.DraftUploadResponse
 import site.sangyong.zhixu.data.model.ExportPdfRequest
 import site.sangyong.zhixu.data.model.LiteratureResponse
 import site.sangyong.zhixu.data.model.LoginRequest
@@ -249,6 +251,17 @@ interface ZhixuApi {
         @Path("direction") direction: String,
         @Body body: DeckHistoryRequest
     ): JsonObject
+
+    @POST("/api/drafts")
+    suspend fun createDraft(@Body body: JsonObject = JsonObject(emptyMap())): CreateDraftResponse
+
+    @Multipart
+    @POST("/api/drafts/{did}/upload")
+    suspend fun uploadDraftFile(
+        @Path("did") draftId: String,
+        @Part file: MultipartBody.Part,
+        @Query("presentation") presentation: Boolean
+    ): DraftUploadResponse
 
     @DELETE("/api/drafts/{did}")
     suspend fun deleteDraft(@Path("did") draftId: String): OkResponse

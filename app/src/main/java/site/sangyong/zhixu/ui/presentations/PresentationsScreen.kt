@@ -1,6 +1,8 @@
 package site.sangyong.zhixu.ui.presentations
 
 import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -27,6 +30,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -58,6 +62,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import com.composables.icons.lucide.BookOpen
+import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.ChevronRight
 import com.composables.icons.lucide.CircleAlert
 import com.composables.icons.lucide.EllipsisVertical
@@ -65,11 +70,16 @@ import com.composables.icons.lucide.Eye
 import com.composables.icons.lucide.EyeOff
 import com.composables.icons.lucide.FileText
 import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.Paperclip
+import com.composables.icons.lucide.Play
+import com.composables.icons.lucide.Plus
 import com.composables.icons.lucide.Presentation
+import com.composables.icons.lucide.RefreshCw
 import com.composables.icons.lucide.Share2
 import com.composables.icons.lucide.SlidersHorizontal
 import com.composables.icons.lucide.Trash2
 import com.composables.icons.lucide.X
+import java.util.Locale
 import kotlin.math.roundToInt
 import site.sangyong.zhixu.core.theme.ZhixuColors
 import site.sangyong.zhixu.core.theme.ZhixuSerif
@@ -100,6 +110,25 @@ fun PresentationsScreen(
     var popupItem by remember { mutableStateOf<PresentationCardItem?>(null) }
     var confirmDeleteDraft by remember { mutableStateOf<PresentationCardItem?>(null) }
     var confirmPublishedAction by remember { mutableStateOf<PresentationCardItem?>(null) }
+    var pendingAttachmentDraft by remember { mutableStateOf<PresentationCardItem?>(null) }
+
+    val importPresentationLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importPresentationFromUri(context, uri)
+        }
+    }
+
+    val attachDraftFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val draft = pendingAttachmentDraft
+        pendingAttachmentDraft = null
+        if (uri != null && draft != null) {
+            viewModel.uploadDraftAttachmentFromUri(context, draft, uri)
+        }
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -123,11 +152,35 @@ fun PresentationsScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("演示文稿", style = MaterialTheme.typography.titleLarge)
-            Text(
-                text = if (previewMode == DeckPreviewMode.INSTANT_WEB) "实时交互预览 · 可选 PDF 与伴随讲稿" else "原生 PDF 预览 · 伴随讲稿",
-                style = MaterialTheme.typography.bodySmall
-            )
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                Text("演示文稿", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    text = if (previewMode == DeckPreviewMode.INSTANT_WEB) "实时交互预览 · 支持导入 PDF / PPT / PPTX" else "原生 PDF 预览 · 伴随讲稿",
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (state.canImportPresentation) {
+                ZhixuPrimaryButton(
+                    onClick = {
+                        importPresentationLauncher.launch(
+                            arrayOf(
+                                "application/pdf",
+                                "application/vnd.ms-powerpoint",
+                                "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                            )
+                        )
+                    },
+                    enabled = !state.isImporting && !state.isMutating,
+                    chromeHeight = 34.dp,
+                    contentPadding = PaddingValues(horizontal = 12.dp)
+                ) {
+                    Icon(Lucide.Plus, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("导入演示", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
         }
 
         PullToRefreshBox(
@@ -145,6 +198,61 @@ fun PresentationsScreen(
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
+                    state.importState?.let { importSt ->
+                        item(key = "import_banner") {
+                            PresentationImportBannerCard(
+                                state = importSt,
+                                onPlayImported = {
+                                    if (importSt.presentationUrl.isNotBlank()) {
+                                        onOpenInstantPreview(
+                                            importSt.title.ifBlank { "导入的演示" },
+                                            importSt.presentationUrl,
+                                            "draft",
+                                            importSt.draftId,
+                                            true
+                                        )
+                                    }
+                                },
+                                onStartSpeaker = {
+                                    if (importSt.draftId.isNotBlank()) {
+                                        viewModel.startSpeakerForTarget("draft", importSt.draftId, onOpenSpeaker)
+                                    }
+                                },
+                                onRetry = viewModel::retryPresentationImport,
+                                onDismiss = viewModel::dismissImportState
+                            )
+                        }
+                    }
+
+                    state.attachmentUploadMessage?.let { uploadMsg ->
+                        item(key = "attachment_upload_banner") {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = ZhixuColors.SheetWhite,
+                                border = BorderStroke(0.8.dp, ZhixuColors.Hairline)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(15.dp),
+                                        strokeWidth = 2.dp,
+                                        color = ZhixuColors.CinnabarRed
+                                    )
+                                    Text(
+                                        text = uploadMsg,
+                                        fontSize = 12.5.sp,
+                                        color = ZhixuColors.InkPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     if (state.notice != null) {
                         item {
                             Surface(
@@ -229,8 +337,16 @@ fun PresentationsScreen(
                                         .border(0.6.dp, ZhixuColors.Hairline, coverShape)
                                 ) {
                                     if (item.coverUrl.isNotBlank()) {
+                                        val coverFullUrl = if (
+                                            item.coverUrl.startsWith("http://") ||
+                                            item.coverUrl.startsWith("https://")
+                                        ) {
+                                            item.coverUrl
+                                        } else {
+                                            baseUrl.trimEnd('/') + (if (item.coverUrl.startsWith("/")) item.coverUrl else "/${item.coverUrl}")
+                                        }
                                         AsyncImage(
-                                            model = baseUrl + item.coverUrl,
+                                            model = coverFullUrl,
                                             contentDescription = item.title,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize()
@@ -456,11 +572,11 @@ fun PresentationsScreen(
 
                     ZhixuHairline()
 
-                    if (preferInstant) {
+                    if (item.supportsInstantWebPreview) {
                         DeckPopupRow(
                             icon = Lucide.Eye,
                             label = "实时交互预览",
-                            sublabel = "打开原生态排版实时幻灯片",
+                            sublabel = "高清逐页播放或交互幻灯片预览（支持全屏）",
                             onClick = {
                                 popupItem = null
                                 viewModel.openInstantPreview(item, onOpenInstantPreview)
@@ -493,6 +609,17 @@ fun PresentationsScreen(
                         )
                     } else {
                         DeckPopupRow(
+                            icon = Lucide.Presentation,
+                            label = "开启手机讲稿",
+                            sublabel = "为该演示建立同步控制与手机提词会话",
+                            tint = ZhixuColors.InkPrimary,
+                            onClick = {
+                                popupItem = null
+                                val target = if (item.kind == "draft") item.id else item.materialId.ifBlank { item.id }
+                                viewModel.startSpeakerForTarget(item.kind, target, onOpenSpeaker)
+                            }
+                        )
+                        DeckPopupRow(
                             icon = Lucide.BookOpen,
                             label = "查看讲稿",
                             sublabel = "读取内置逐页讲稿及 PDF / HTML / Word / MD 讲稿",
@@ -511,6 +638,20 @@ fun PresentationsScreen(
                             onClick = {
                                 popupItem = null
                                 viewModel.openStandalonePdfNotes(item, onOpenNativePdfPreview)
+                            }
+                        )
+                    }
+
+                    if (item.kind == "draft") {
+                        DeckPopupRow(
+                            icon = Lucide.Paperclip,
+                            label = "添加附件",
+                            sublabel = "上传文件保存为草稿附件（不转换为演示页面）",
+                            tint = ZhixuColors.InkPrimary,
+                            onClick = {
+                                popupItem = null
+                                pendingAttachmentDraft = item
+                                attachDraftFileLauncher.launch(arrayOf("*/*"))
                             }
                         )
                     }
@@ -1011,4 +1152,199 @@ private fun DeckPopupRow(
             }
         }
     }
+}
+
+@Composable
+private fun PresentationImportBannerCard(
+    state: PresentationImportState,
+    onPlayImported: () -> Unit,
+    onStartSpeaker: () -> Unit,
+    onRetry: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val (bgColor, borderColor, accentColor) = when (state.phase) {
+        PresentationImportPhase.SUCCESS -> Triple(ZhixuColors.LiveGreenWash, ZhixuColors.LiveGreenBorder, ZhixuColors.LiveGreen)
+        PresentationImportPhase.ERROR -> Triple(ZhixuColors.RedWash, ZhixuColors.NoticeBorder, ZhixuColors.CinnabarRed)
+        else -> Triple(ZhixuColors.SheetWhite, ZhixuColors.ButtonBorder, ZhixuColors.CinnabarRed)
+    }
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = bgColor,
+        border = BorderStroke(0.9.dp, borderColor),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    when (state.phase) {
+                        PresentationImportPhase.SUCCESS -> Icon(
+                            Lucide.Check,
+                            contentDescription = null,
+                            tint = accentColor,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        PresentationImportPhase.ERROR -> Icon(
+                            Lucide.CircleAlert,
+                            contentDescription = null,
+                            tint = accentColor,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        else -> CircularProgressIndicator(
+                            modifier = Modifier.size(15.dp),
+                            strokeWidth = 2.dp,
+                            color = accentColor
+                        )
+                    }
+                    val headline = when (state.phase) {
+                        PresentationImportPhase.CREATING_DRAFT -> "正在创建草稿…"
+                        PresentationImportPhase.UPLOADING -> {
+                            val total = state.totalBytes.coerceAtLeast(1L)
+                            val pct = ((state.bytesUploaded * 100L) / total).coerceIn(0L, 100L)
+                            "正在上传演示… $pct%（${formatImportBytes(state.bytesUploaded)} / ${formatImportBytes(total)}）"
+                        }
+                        PresentationImportPhase.CONVERTING -> "正在转换演示…"
+                        PresentationImportPhase.SUCCESS -> {
+                            val fmtTag = state.format.uppercase(Locale.US).takeIf { it.isNotBlank() }
+                            val pageTag = if (state.pages > 0) "共 ${state.pages} 页" else "已生成高清页面与封面"
+                            listOfNotNull("导入完成", pageTag, fmtTag).joinToString(" · ")
+                        }
+                        PresentationImportPhase.ERROR -> "导入失败"
+                    }
+                    Text(
+                        text = headline,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = accentColor
+                    )
+                }
+                if (state.phase == PresentationImportPhase.SUCCESS || state.phase == PresentationImportPhase.ERROR) {
+                    Icon(
+                        Lucide.X,
+                        contentDescription = "关闭",
+                        tint = accentColor,
+                        modifier = Modifier
+                            .size(16.dp)
+                            .clickable(onClick = onDismiss)
+                    )
+                }
+            }
+
+            Text(
+                text = state.fileName,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = ZhixuColors.InkPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            when (state.phase) {
+                PresentationImportPhase.CREATING_DRAFT -> {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth().clip(CircleShape),
+                        color = ZhixuColors.CinnabarRed,
+                        trackColor = ZhixuColors.Hairline
+                    )
+                    Text(
+                        text = "支持 .pdf / .ppt / .pptx · 上限 200 MB、150 页",
+                        fontSize = 11.5.sp,
+                        color = ZhixuColors.InkMuted
+                    )
+                }
+                PresentationImportPhase.UPLOADING -> {
+                    val fraction = (state.bytesUploaded.toFloat() / state.totalBytes.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+                    LinearProgressIndicator(
+                        progress = { fraction },
+                        modifier = Modifier.fillMaxWidth().clip(CircleShape),
+                        color = ZhixuColors.CinnabarRed,
+                        trackColor = ZhixuColors.Hairline
+                    )
+                    Text(
+                        text = "上传完成后将自动转换高清页面与首页封面",
+                        fontSize = 11.5.sp,
+                        color = ZhixuColors.InkMuted
+                    )
+                }
+                PresentationImportPhase.CONVERTING -> {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth().clip(CircleShape),
+                        color = ZhixuColors.CinnabarRed,
+                        trackColor = ZhixuColors.Hairline
+                    )
+                    Text(
+                        text = "正在逐页转换并生成封面，页数较多时请稍候…",
+                        fontSize = 11.5.sp,
+                        color = ZhixuColors.InkMuted
+                    )
+                }
+                PresentationImportPhase.SUCCESS -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ZhixuPrimaryButton(
+                            onClick = onPlayImported,
+                            enabled = state.presentationUrl.isNotBlank(),
+                            chromeHeight = 34.dp,
+                            contentPadding = PaddingValues(horizontal = 12.dp)
+                        ) {
+                            Icon(Lucide.Play, contentDescription = null, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("立即播放", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        ZhixuLightButton(
+                            onClick = onStartSpeaker,
+                            enabled = state.draftId.isNotBlank(),
+                            chromeHeight = 34.dp,
+                            contentPadding = PaddingValues(horizontal = 12.dp)
+                        ) {
+                            Icon(Lucide.Presentation, contentDescription = null, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("手机讲稿", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+                PresentationImportPhase.ERROR -> {
+                    if (!state.errorMessage.isNullOrBlank()) {
+                        Text(
+                            text = state.errorMessage,
+                            fontSize = 12.sp,
+                            color = ZhixuColors.CinnabarRed
+                        )
+                    }
+                    if (!state.cachedFilePath.isNullOrBlank()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ZhixuLightButton(
+                                onClick = onRetry,
+                                activeTint = true,
+                                chromeHeight = 32.dp,
+                                contentPadding = PaddingValues(horizontal = 12.dp)
+                            ) {
+                                Icon(Lucide.RefreshCw, contentDescription = null, modifier = Modifier.size(13.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("重试导入", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatImportBytes(bytes: Long): String = when {
+    bytes >= 1024L * 1024L -> String.format(Locale.US, "%.1f MB", bytes / (1024f * 1024f))
+    bytes >= 1024L -> String.format(Locale.US, "%.0f KB", bytes / 1024f)
+    else -> "$bytes B"
 }

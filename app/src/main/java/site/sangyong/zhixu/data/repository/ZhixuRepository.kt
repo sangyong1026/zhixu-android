@@ -38,9 +38,11 @@ import site.sangyong.zhixu.data.model.AttachBundleSourceRequest
 import site.sangyong.zhixu.data.model.CategoryDto
 import site.sangyong.zhixu.data.model.ClassifyRequest
 import site.sangyong.zhixu.data.model.CreateCategoryRequest
+import site.sangyong.zhixu.data.model.CreateDraftResponse
 import site.sangyong.zhixu.data.model.DeckHistoryRequest
 import site.sangyong.zhixu.data.model.DeckPreviewResponse
 import site.sangyong.zhixu.data.model.DeleteCategoryResponse
+import site.sangyong.zhixu.data.model.DraftUploadResponse
 import site.sangyong.zhixu.data.model.ExportPdfRequest
 import site.sangyong.zhixu.data.model.LiteratureResponse
 import site.sangyong.zhixu.data.model.LoginRequest
@@ -63,6 +65,7 @@ import site.sangyong.zhixu.data.model.SpeakerSlide
 import site.sangyong.zhixu.data.model.SpeakerSource
 import site.sangyong.zhixu.data.model.SpeakerStatusResponse
 import site.sangyong.zhixu.data.model.StartSpeakerRequest
+import site.sangyong.zhixu.data.model.StartSpeakerResponse
 import site.sangyong.zhixu.data.model.StudioResponse
 import site.sangyong.zhixu.data.model.UploadPaperResponse
 import site.sangyong.zhixu.data.model.WithdrawMaterialRequest
@@ -925,6 +928,22 @@ class ZhixuRepository(
 
     override suspend fun createDraftPreview(draftId: String): DeckPreviewResponse =
         api.createDraftPreview(draftId)
+
+    suspend fun createEmptyDraft(): CreateDraftResponse =
+        network.createEmptyDraft()
+
+    suspend fun uploadDraftFile(
+        draftId: String,
+        file: File,
+        displayFileName: String,
+        mimeType: String?,
+        presentation: Boolean,
+        onUploadProgress: (bytesWritten: Long, totalBytes: Long) -> Unit = { _, _ -> }
+    ): DraftUploadResponse =
+        network.uploadDraftFile(draftId, file, displayFileName, mimeType, presentation, onUploadProgress)
+
+    suspend fun startSpeakerSession(kind: String, targetId: String): StartSpeakerResponse =
+        api.startSpeakerSession(StartSpeakerRequest(kind = kind, target = targetId))
 
     override suspend fun applyDraftHistory(draftId: String, direction: String, revision: String, operationId: String): JsonObject =
         api.applyDraftHistory(draftId, direction, DeckHistoryRequest(revision = revision, operationId = operationId))

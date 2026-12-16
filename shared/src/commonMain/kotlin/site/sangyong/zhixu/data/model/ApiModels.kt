@@ -338,6 +338,7 @@ data class MaterialDto(
     val editable: Boolean = false,
     @SerialName("pdf_exportable") val pdfExportable: Boolean = false,
     val url: String = "",
+    @SerialName("presentation_url") val presentationUrl: String? = null,
     @SerialName("cover_url") val coverUrl: String = "",
     @SerialName("notes_url") val notesUrl: String = "",
     @SerialName("has_papers") val hasPapers: Boolean = false,
@@ -393,7 +394,39 @@ data class StudioItemDto(
     @SerialName("material_id") val materialId: String = "",
     @SerialName("has_published") val hasPublished: Boolean = false,
     @SerialName("published_url") val publishedUrl: String? = null,
+    @SerialName("presentation_url") val presentationUrl: String? = null,
+    @SerialName("published_presentation_url") val publishedPresentationUrl: String? = null,
     val topic: String = ""
+)
+
+@Serializable
+data class CreateDraftResponse(
+    val id: String,
+    @SerialName("material_id") val materialId: String = "",
+    val repeated: Boolean = false
+)
+
+@Serializable
+data class ImportedPresentationDto(
+    val format: String = "",
+    val pages: Int = 0
+)
+
+@Serializable
+data class DraftUploadMetaDto(
+    val title: String = "",
+    val topic: String = "",
+    val date: String = "",
+    val entry: String = "",
+    val cover: String = ""
+)
+
+@Serializable
+data class DraftUploadResponse(
+    @SerialName("task_id") val taskId: String = "",
+    val meta: DraftUploadMetaDto? = null,
+    val imported: ImportedPresentationDto? = null,
+    @SerialName("presentation_url") val presentationUrl: String? = null
 )
 
 @Serializable

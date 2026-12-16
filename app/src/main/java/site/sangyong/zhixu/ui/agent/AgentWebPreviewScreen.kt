@@ -1,15 +1,21 @@
 package site.sangyong.zhixu.ui.agent
 
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.net.Uri
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -45,6 +51,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -53,6 +60,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.composables.icons.lucide.ChevronLeft
 import com.composables.icons.lucide.CircleAlert
 import com.composables.icons.lucide.ExternalLink
@@ -98,18 +108,48 @@ fun AgentWebPreviewScreen(
     var exportError by remember { mutableStateOf<String?>(null) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var showSettingsSheet by remember { mutableStateOf(false) }
+    var customFullscreenView by remember { mutableStateOf<View?>(null) }
+    var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
 
     val isSpeakerDoc = exportKind == "speaker_html" && localHtmlPath.isNotBlank()
+    val isPresentationDeck = exportKind == "draft" || exportKind == "published"
     val builtinFontSp by repo.prefs.builtinFontSpFlow.collectAsState(initial = 19f)
     val appSettings by repo.prefs.appSettingsFlow.collectAsState(initial = AppSettings())
     val textZoomPct = remember(builtinFontSp) {
         ((builtinFontSp / 18f) * 100f).roundToInt().coerceIn(75, 165)
     }
 
-    DisposableEffect(view, isSpeakerDoc, appSettings.keepScreenOn) {
+    fun exitCustomFullscreen() {
+        val currentView = customFullscreenView
+        (currentView?.parent as? ViewGroup)?.removeView(currentView)
+        customFullscreenView = null
+        val cb = customViewCallback
+        customViewCallback = null
+        cb?.onCustomViewHidden()
+    }
+
+    BackHandler(enabled = customFullscreenView != null) {
+        exitCustomFullscreen()
+    }
+
+    DisposableEffect(view, customFullscreenView) {
+        val window = context.findActivity()?.window
+        val controller = if (window != null) WindowCompat.getInsetsController(window, view) else null
+        if (customFullscreenView != null && controller != null) {
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller?.show(WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose {
+            controller?.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    DisposableEffect(view, isSpeakerDoc, isPresentationDeck, customFullscreenView, appSettings.keepScreenOn) {
         val prev = view.keepScreenOn
-        if (isSpeakerDoc) {
-            view.keepScreenOn = appSettings.keepScreenOn
+        if ((isSpeakerDoc && appSettings.keepScreenOn) || isPresentationDeck || customFullscreenView != null) {
+            view.keepScreenOn = true
         }
         onDispose { view.keepScreenOn = prev }
     }
@@ -120,6 +160,10 @@ fun AgentWebPreviewScreen(
 
     DisposableEffect(Unit) {
         onDispose {
+            val cb = customViewCallback
+            customViewCallback = null
+            customFullscreenView = null
+            runCatching { cb?.onCustomViewHidden() }
             webViewRef?.apply {
                 stopLoading()
                 destroy()
@@ -128,6 +172,7 @@ fun AgentWebPreviewScreen(
         }
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -325,7 +370,24 @@ fun AgentWebPreviewScreen(
                         if (isSpeakerDoc) {
                             settings.textZoom = textZoomPct
                         }
-                        webChromeClient = WebChromeClient()
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                                if (view == null) {
+                                    callback?.onCustomViewHidden()
+                                    return
+                                }
+                                if (customFullscreenView != null) {
+                                    customViewCallback?.onCustomViewHidden()
+                                }
+                                (view.parent as? ViewGroup)?.removeView(view)
+                                customFullscreenView = view
+                                customViewCallback = callback
+                            }
+
+                            override fun onHideCustomView() {
+                                exitCustomFullscreen()
+                            }
+                        }
                         webViewClient = object : WebViewClient() {
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 isPageLoading = false
@@ -447,6 +509,41 @@ fun AgentWebPreviewScreen(
             }
         }
     }
+
+    customFullscreenView?.let { fsView ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+        ) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    FrameLayout(ctx)
+                },
+                update = { container ->
+                    if (container.childCount != 1 || container.getChildAt(0) !== fsView) {
+                        container.removeAllViews()
+                        (fsView.parent as? ViewGroup)?.removeView(fsView)
+                        container.addView(
+                            fsView,
+                            FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 private fun originKey(rawUrl: String): String? {
