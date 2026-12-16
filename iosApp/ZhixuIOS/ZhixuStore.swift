@@ -47,6 +47,7 @@ final class ZhixuStore: ObservableObject {
     @Published var presentationsState: IosPresentationsState = IosPresentationsState(
         isLoading: true,
         isRefreshing: false,
+        canImportPresentation: false,
         items: [],
         error: nil
     )

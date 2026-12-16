@@ -50,6 +50,7 @@ import site.sangyong.zhixu.data.model.AttachBundleSourceRequest
 import site.sangyong.zhixu.data.model.AttachSourceResponse
 import site.sangyong.zhixu.data.model.CategoryDto
 import site.sangyong.zhixu.data.model.CreateCategoryRequest
+import site.sangyong.zhixu.data.model.CreateDraftResponse
 import site.sangyong.zhixu.data.model.DeckHistoryRequest
 import site.sangyong.zhixu.data.model.DeckPreviewResponse
 import site.sangyong.zhixu.data.model.DeleteCategoryResponse
@@ -366,6 +367,27 @@ class ZhixuKtorClient(
         httpClient.post(resolveUrl("/api/editor/decks/$draftId/preview")) {
             applyWriteHeaders()
         }.body()
+
+    suspend fun createEmptyDraft(): CreateDraftResponse =
+        httpClient.post(resolveUrl("/api/drafts")) {
+            applyWriteHeaders()
+            contentType(ContentType.Application.Json)
+            setBody("{}")
+        }.body()
+
+    fun parseErrorMessageFromBody(statusCode: Int, rawBody: String): String {
+        val parsed = parseErrorBody(rawBody)
+        return parsed?.first?.takeIf { it.isNotBlank() }
+            ?: when (statusCode) {
+                401 -> "登录状态已失效，请重新登录。"
+                403 -> "请求验证已失效或无访问权限。"
+                404 -> "草稿不存在或已被删除。"
+                409 -> "草稿状态已冲突，请重试。"
+                413 -> "文件体积超过 200 MB 上限。"
+                422 -> "文件格式不受支持或页数超过 150 页限制。"
+                else -> "请求失败（HTTP $statusCode）"
+            }
+    }
 
     suspend fun applyDraftHistory(draftId: String, direction: String, request: DeckHistoryRequest): JsonObject =
         httpClient.post(resolveUrl("/api/editor/decks/$draftId/$direction")) {

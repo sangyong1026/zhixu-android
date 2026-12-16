@@ -54,6 +54,7 @@ import site.sangyong.zhixu.data.model.AgentUserActionPayload
 import site.sangyong.zhixu.data.model.AttachBundleSourceRequest
 import site.sangyong.zhixu.data.model.CategoryDto
 import site.sangyong.zhixu.data.model.CreateCategoryRequest
+import site.sangyong.zhixu.data.model.CreateDraftResponse
 import site.sangyong.zhixu.data.model.DeckHistoryRequest
 import site.sangyong.zhixu.data.model.DeckPreviewResponse
 import site.sangyong.zhixu.data.model.DeleteCategoryResponse
@@ -68,6 +69,7 @@ import site.sangyong.zhixu.data.model.SpeakerSlide
 import site.sangyong.zhixu.data.model.SpeakerSource
 import site.sangyong.zhixu.data.model.SpeakerStatusResponse
 import site.sangyong.zhixu.data.model.StartSpeakerRequest
+import site.sangyong.zhixu.data.model.StartSpeakerResponse
 import site.sangyong.zhixu.data.network.ZhixuHttpException
 import site.sangyong.zhixu.data.network.ZhixuKtorClient
 import site.sangyong.zhixu.data.prefs.AppSettings
@@ -576,6 +578,39 @@ class ZhixuIosGateway : ZhixuGateway {
 
     suspend fun getMaterials() = client.getMaterials()
     suspend fun getStudioIfAllowed() = runCatching { client.getStudio() }.getOrNull()
+
+    suspend fun createEmptyDraft(): CreateDraftResponse {
+        if (cachedCsrf.isBlank()) {
+            runCatching { checkSession() }
+        }
+        return client.createEmptyDraft()
+    }
+
+    suspend fun startSpeakerSession(kind: String, targetId: String): StartSpeakerResponse {
+        if (cachedCsrf.isBlank()) {
+            runCatching { checkSession() }
+        }
+        return client.startSpeakerSession(StartSpeakerRequest(kind = kind, target = targetId))
+    }
+
+    suspend fun buildUploadAuthSnapshot(): IosUploadAuthSnapshot {
+        if (cachedCsrf.isBlank()) {
+            runCatching { checkSession() }
+        }
+        val targetUrl = Url(client.resolveUrl("/api/drafts"))
+        val matching = cookieStorage.get(targetUrl)
+        val cookieHeader = if (matching.isNotEmpty()) {
+            matching.joinToString("; ") { "${it.name}=${it.value}" }
+        } else {
+            cookieStorage.snapshotAll().joinToString("; ") { "${it.name}=${it.value}" }
+        }
+        return IosUploadAuthSnapshot(
+            baseUrl = client.normalizeBaseUrl(cachedBaseUrl),
+            origin = client.originOf(cachedBaseUrl),
+            csrfToken = cachedCsrf,
+            cookieHeader = cookieHeader
+        )
+    }
 
     suspend fun downloadCachedFileToDir(subDir: String, cacheKey: String, ext: String, url: String): String {
         val dir = cachesSubdir(subDir)

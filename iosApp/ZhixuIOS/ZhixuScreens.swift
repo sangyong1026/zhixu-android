@@ -654,7 +654,243 @@ private struct ZhixuHomeAgentBanner: View {
     }
 }
 
-// MARK: - Presentations Tab (Android-aligned 16:9 Slide Cover Previews + Native Long-Press Deck Notes)
+// MARK: - Presentations Tab (Android-aligned 16:9 Slide Cover Previews + Import + HD Player + Mobile Speaker)
+
+private let zhixuPresentationMaxBytes: Int64 = 200 * 1024 * 1024
+private let zhixuSupportedPresentationExts: Set<String> = ["pdf", "ppt", "pptx"]
+
+private struct DraftUploadResultPayload: Decodable {
+    struct Meta: Decodable {
+        let title: String?
+        let topic: String?
+        let date: String?
+        let entry: String?
+        let cover: String?
+    }
+    struct Imported: Decodable {
+        let format: String?
+        let pages: Int?
+    }
+    let task_id: String?
+    let meta: Meta?
+    let imported: Imported?
+    let presentation_url: String?
+}
+
+private struct DraftUploadHttpError: LocalizedError {
+    let statusCode: Int
+    let message: String
+    var errorDescription: String? { message }
+}
+
+private enum IosPresentationImportPhase {
+    case creatingDraft
+    case uploading
+    case converting
+    case success
+    case error
+}
+
+private struct IosPresentationImportState {
+    var phase: IosPresentationImportPhase
+    var fileName: String
+    var fileSizeBytes: Int64 = 0
+    var bytesUploaded: Int64 = 0
+    var totalBytes: Int64 = 0
+    var draftId: String = ""
+    var title: String = ""
+    var format: String = ""
+    var pages: Int = 0
+    var presentationUrl: String = ""
+    var errorMessage: String? = nil
+    var cachedFileURL: URL? = nil
+    var mimeType: String = "application/octet-stream"
+
+    var isActive: Bool {
+        phase == .creatingDraft || phase == .uploading || phase == .converting
+    }
+}
+
+private struct StagedDraftUploadFile {
+    let localURL: URL
+    let displayName: String
+    let fileSizeBytes: Int64
+    let mimeType: String
+}
+
+private final class ZhixuStreamingMultipartUploader: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate {
+    private let bridge: ZhixuIosBridge
+    private let multipartBodyURL: URL
+    private let onProgress: (Int64, Int64) -> Void
+    private var responseData = Data()
+    private var continuation: CheckedContinuation<DraftUploadResultPayload, Error>?
+    private var session: URLSession?
+
+    private init(
+        bridge: ZhixuIosBridge,
+        multipartBodyURL: URL,
+        onProgress: @escaping (Int64, Int64) -> Void
+    ) {
+        self.bridge = bridge
+        self.multipartBodyURL = multipartBodyURL
+        self.onProgress = onProgress
+        super.init()
+    }
+
+    static func upload(
+        bridge: ZhixuIosBridge,
+        auth: IosUploadAuthSnapshot,
+        draftId: String,
+        fileURL: URL,
+        displayName: String,
+        mimeType: String,
+        presentation: Bool,
+        onProgress: @escaping (Int64, Int64) -> Void
+    ) async throws -> DraftUploadResultPayload {
+        let base = auth.baseUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard let url = URL(string: "\(base)/api/drafts/\(draftId)/upload?presentation=\(presentation ? "true" : "false")") else {
+            throw DraftUploadHttpError(statusCode: 0, message: "无效的上传地址。")
+        }
+
+        let boundary = "----ZhixuBoundary\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
+        let multipartURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zhixu_mp_\(UUID().uuidString).tmp")
+        do {
+            try buildMultipartBodyFile(
+                destinationURL: multipartURL,
+                boundary: boundary,
+                sourceFileURL: fileURL,
+                displayName: displayName,
+                mimeType: mimeType
+            )
+        } catch {
+            try? FileManager.default.removeItem(at: multipartURL)
+            throw error
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        request.setValue(auth.origin, forHTTPHeaderField: "Origin")
+        if !auth.csrfToken.isEmpty {
+            request.setValue(auth.csrfToken, forHTTPHeaderField: "X-CSRF-Token")
+        }
+        if !auth.cookieHeader.isEmpty {
+            request.setValue(auth.cookieHeader, forHTTPHeaderField: "Cookie")
+        }
+        if let bodySize = (try? FileManager.default.attributesOfItem(atPath: multipartURL.path)[.size] as? NSNumber)?.int64Value, bodySize > 0 {
+            request.setValue("\(bodySize)", forHTTPHeaderField: "Content-Length")
+        }
+
+        let uploader = ZhixuStreamingMultipartUploader(
+            bridge: bridge,
+            multipartBodyURL: multipartURL,
+            onProgress: onProgress
+        )
+        return try await withCheckedThrowingContinuation { cont in
+            uploader.continuation = cont
+            let config = URLSessionConfiguration.ephemeral
+            config.timeoutIntervalForRequest = 240
+            config.timeoutIntervalForResource = 600
+            config.httpShouldSetCookies = false
+            let queue = OperationQueue()
+            queue.maxConcurrentOperationCount = 1
+            let sess = URLSession(configuration: config, delegate: uploader, delegateQueue: queue)
+            uploader.session = sess
+            let task = sess.uploadTask(with: request, fromFile: multipartURL)
+            task.resume()
+        }
+    }
+
+    private static func buildMultipartBodyFile(
+        destinationURL: URL,
+        boundary: String,
+        sourceFileURL: URL,
+        displayName: String,
+        mimeType: String
+    ) throws {
+        FileManager.default.createFile(atPath: destinationURL.path, contents: nil, attributes: nil)
+        let outHandle = try FileHandle(forWritingTo: destinationURL)
+        defer { try? outHandle.close() }
+
+        let safeName = displayName
+            .replacingOccurrences(of: "\"", with: "_")
+            .replacingOccurrences(of: "\r", with: "_")
+            .replacingOccurrences(of: "\n", with: "_")
+        let headerString =
+            "--\(boundary)\r\n" +
+            "Content-Disposition: form-data; name=\"file\"; filename=\"\(safeName)\"\r\n" +
+            "Content-Type: \(mimeType)\r\n\r\n"
+        guard let headerData = headerString.data(using: .utf8),
+              let footerData = "\r\n--\(boundary)--\r\n".data(using: .utf8) else {
+            throw DraftUploadHttpError(statusCode: 0, message: "无法编码上传请求。")
+        }
+        try outHandle.write(contentsOf: headerData)
+
+        let inHandle = try FileHandle(forReadingFrom: sourceFileURL)
+        defer { try? inHandle.close() }
+        while true {
+            let chunk: Data? = try autoreleasepool {
+                try inHandle.read(upToCount: 256 * 1024)
+            }
+            guard let chunk, !chunk.isEmpty else { break }
+            try autoreleasepool {
+                try outHandle.write(contentsOf: chunk)
+            }
+        }
+        try outHandle.write(contentsOf: footerData)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        didSendBodyData bytesSent: Int64,
+        totalBytesSent: Int64,
+        totalBytesExpectedToSend: Int64
+    ) {
+        let total = max(totalBytesExpectedToSend, 1)
+        let sent = min(totalBytesSent, total)
+        let progress = onProgress
+        Task { @MainActor in
+            progress(sent, total)
+        }
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        responseData.append(data)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        defer {
+            try? FileManager.default.removeItem(at: multipartBodyURL)
+            session.finishTasksAndInvalidate()
+            self.session = nil
+        }
+        guard let cont = continuation else { return }
+        continuation = nil
+
+        if let error {
+            cont.resume(throwing: error)
+            return
+        }
+        guard let http = task.response as? HTTPURLResponse else {
+            cont.resume(throwing: DraftUploadHttpError(statusCode: 0, message: "服务器响应格式无效。"))
+            return
+        }
+        if !(200..<300).contains(http.statusCode) {
+            let rawText = String(data: responseData, encoding: .utf8) ?? ""
+            let msg = bridge.formatUploadHttpError(statusCode: Int32(http.statusCode), rawBody: rawText)
+            cont.resume(throwing: DraftUploadHttpError(statusCode: http.statusCode, message: msg))
+            return
+        }
+        do {
+            let payload = try JSONDecoder().decode(DraftUploadResultPayload.self, from: responseData)
+            cont.resume(returning: payload)
+        } catch {
+            cont.resume(throwing: DraftUploadHttpError(statusCode: http.statusCode, message: "解析服务端上传响应失败。"))
+        }
+    }
+}
 
 private struct DeckNotesTarget: Identifiable {
     let item: IosPresentationItem
@@ -679,13 +915,74 @@ struct ZhixuPresentationsView: View {
     @State private var activePreview: WebPreviewRoute? = nil
     @State private var busyItemId: String? = nil
     @State private var previewError: String? = nil
+    @State private var noticeBanner: String? = nil
     @State private var notesTarget: DeckNotesTarget? = nil
     @State private var directPdfTarget: LocalPdfSheetTarget? = nil
+
+    @State private var importState: IosPresentationImportState? = nil
+    @State private var showPresentationImporter: Bool = false
+    @State private var attachmentTargetDraft: IosPresentationItem? = nil
+    @State private var showAttachmentImporter: Bool = false
+    @State private var isUploadingAttachment: Bool = false
+    @State private var attachmentBannerMessage: String? = nil
+
+    private static var presentationAllowedTypes: [UTType] {
+        var list: [UTType] = [.pdf]
+        if let pptx = UTType(filenameExtension: "pptx") { list.append(pptx) }
+        if let ppt = UTType(filenameExtension: "ppt") { list.append(ppt) }
+        return list
+    }
+
+    private var isUploadBusy: Bool {
+        (importState?.isActive ?? false) || isUploadingAttachment
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
+                    if let currentImport = importState {
+                        importStatusCard(currentImport)
+                    }
+
+                    if let attachmentBannerMessage, !attachmentBannerMessage.isEmpty {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                                .tint(Color.zhixuCinnabar)
+                                .scaleEffect(0.85)
+                            Text(attachmentBannerMessage)
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(Color.zhixuInkPrimary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .padding(12)
+                        .background(Color.zhixuPanelBg, in: RoundedRectangle(cornerRadius: 14))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14)
+                                .stroke(Color.zhixuHairline, lineWidth: 0.7)
+                        )
+                    }
+
+                    if let notice = noticeBanner, !notice.isEmpty {
+                        HStack(spacing: 8) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(Color.zhixuLiveGreen)
+                            Text(notice)
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(Color.zhixuLiveGreen)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Button("关闭") { noticeBanner = nil }
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(Color.zhixuLiveGreen)
+                        }
+                        .padding(12)
+                        .background(Color.zhixuLiveGreenWash, in: RoundedRectangle(cornerRadius: 14))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14)
+                                .stroke(Color.zhixuLiveGreenBorder, lineWidth: 0.7)
+                        )
+                    }
+
                     if let err = previewError ?? store.presentationsState.error, !err.isEmpty {
                         HStack(spacing: 8) {
                             Image(systemName: "exclamationmark.circle")
@@ -710,13 +1007,27 @@ struct ZhixuPresentationsView: View {
                             Spacer()
                         }
                     } else if store.presentationsState.items.isEmpty {
-                        VStack(spacing: 8) {
+                        VStack(spacing: 12) {
                             Image(systemName: "play.rectangle.on.rectangle")
                                 .font(.system(size: 28))
                                 .foregroundStyle(Color.zhixuInkSubtle)
                             Text("暂无演示文稿")
                                 .font(.system(size: 14))
                                 .foregroundStyle(Color.zhixuInkMuted)
+                            if store.presentationsState.canImportPresentation {
+                                Button {
+                                    showPresentationImporter = true
+                                } label: {
+                                    Label("导入 PDF / PPT / PPTX", systemImage: "doc.badge.plus")
+                                        .font(.system(size: 13.5, weight: .semibold))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 16)
+                                        .padding(.vertical, 9)
+                                        .background(Color.zhixuCinnabar, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(isUploadBusy)
+                            }
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 48)
@@ -742,7 +1053,15 @@ struct ZhixuPresentationsView: View {
                         .font(.zhixuSerif(17, weight: .bold))
                         .foregroundStyle(Color.zhixuInkPrimary)
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if store.presentationsState.canImportPresentation {
+                        Button {
+                            showPresentationImporter = true
+                        } label: {
+                            Image(systemName: "doc.badge.plus")
+                        }
+                        .disabled(isUploadBusy)
+                    }
                     Button {
                         store.bridge.refreshPresentations(initial: false)
                     } label: {
@@ -750,8 +1069,26 @@ struct ZhixuPresentationsView: View {
                     }
                 }
             }
-            .sheet(item: $activePreview) { preview in
-                ZhixuWebPreviewView(bridge: store.bridge, route: preview)
+            .background {
+                Color.clear
+                    .fileImporter(
+                        isPresented: $showPresentationImporter,
+                        allowedContentTypes: Self.presentationAllowedTypes,
+                        allowsMultipleSelection: false
+                    ) { result in
+                        handlePickedPresentationFile(result)
+                    }
+                Color.clear
+                    .fileImporter(
+                        isPresented: $showAttachmentImporter,
+                        allowedContentTypes: [.item],
+                        allowsMultipleSelection: false
+                    ) { result in
+                        handlePickedDraftAttachment(result)
+                    }
+            }
+            .fullScreenCover(item: $activePreview) { preview in
+                ZhixuWebPreviewView(bridge: store.bridge, route: preview, keepScreenOn: true)
             }
             .sheet(item: $notesTarget) { target in
                 ZhixuDeckNotesSheet(bridge: store.bridge, item: target.item)
@@ -760,6 +1097,451 @@ struct ZhixuPresentationsView: View {
                 ZhixuLocalPdfSheetView(title: pdf.title, localPath: pdf.path)
             }
         }
+    }
+
+    @ViewBuilder
+    private func importStatusCard(_ state: IosPresentationImportState) -> some View {
+        let isError = state.phase == .error
+        let isSuccess = state.phase == .success
+        let borderColor: Color = isError
+            ? .zhixuRedWashBorder
+            : (isSuccess ? .zhixuLiveGreenBorder : .zhixuHairline)
+
+        ZhixuEditorialCard(highlightBorder: state.isActive, borderColor: borderColor) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .center, spacing: 8) {
+                    Image(systemName: isError ? "exclamationmark.triangle.fill" : (isSuccess ? "checkmark.circle.fill" : "doc.badge.arrow.up"))
+                        .foregroundStyle(isError ? Color.zhixuCinnabar : (isSuccess ? Color.zhixuLiveGreen : Color.zhixuCinnabar))
+                    Text(
+                        isSuccess
+                            ? (state.title.isEmpty ? state.fileName : state.title)
+                            : state.fileName
+                    )
+                    .font(.zhixuSerif(15, weight: .bold))
+                    .foregroundStyle(Color.zhixuInkPrimary)
+                    .lineLimit(1)
+                    Spacer()
+                    if !state.isActive {
+                        Button("关闭") {
+                            dismissImportState()
+                        }
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.zhixuInkMuted)
+                    }
+                }
+
+                switch state.phase {
+                case .creatingDraft:
+                    HStack(spacing: 8) {
+                        ProgressView().tint(Color.zhixuCinnabar).scaleEffect(0.85)
+                        Text("正在创建草稿…")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(Color.zhixuInkMuted)
+                    }
+                case .uploading:
+                    let total = max(state.totalBytes, 1)
+                    let frac = min(max(Double(state.bytesUploaded) / Double(total), 0), 1)
+                    let pct = Int(frac * 100)
+                    VStack(alignment: .leading, spacing: 6) {
+                        ProgressView(value: frac)
+                            .tint(Color.zhixuCinnabar)
+                        HStack {
+                            Text("正在上传 \(pct)%")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(Color.zhixuInkPrimary)
+                            Spacer()
+                            Text("\(store.bridge.formatFileBytes(bytes: state.bytesUploaded)) / \(store.bridge.formatFileBytes(bytes: state.totalBytes))")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Color.zhixuInkMuted)
+                        }
+                    }
+                case .converting:
+                    HStack(spacing: 8) {
+                        ProgressView().tint(Color.zhixuCinnabar).scaleEffect(0.85)
+                        Text("正在转换演示…（最多支持 150 页，请稍候）")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(Color.zhixuInkMuted)
+                    }
+                case .success:
+                    let fmt = state.format.isEmpty ? "演示" : state.format.uppercased()
+                    let pagesText = state.pages > 0 ? " · 共 \(state.pages) 页" : ""
+                    Text("已导入（\(fmt)\(pagesText)），封面已由服务端生成。")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Color.zhixuLiveGreen)
+
+                    HStack(spacing: 10) {
+                        Button {
+                            let title = state.title.isEmpty ? state.fileName : state.title
+                            activePreview = WebPreviewRoute(title: title, url: state.presentationUrl)
+                        } label: {
+                            Label("立即播放", systemImage: "play.fill")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .background(Color.zhixuCinnabar, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+
+                        if !state.draftId.isEmpty {
+                            Button {
+                                let title = state.title.isEmpty ? state.fileName : state.title
+                                startMobileSpeaker(
+                                    kind: "draft",
+                                    targetId: state.draftId,
+                                    fallbackTitle: title,
+                                    busyKey: "import_\(state.draftId)"
+                                )
+                            } label: {
+                                Label("手机讲稿", systemImage: "iphone.radiowaves.left.and.right")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundStyle(Color.zhixuInkPrimary)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background(Color.zhixuPanelBg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(busyItemId != nil)
+                        }
+                        Spacer()
+                    }
+                case .error:
+                    Text(state.errorMessage ?? "导入失败，请重试。")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Color.zhixuCinnabar)
+                    if state.cachedFileURL != nil {
+                        Button {
+                            retryPresentationImport()
+                        } label: {
+                            Label("重试导入", systemImage: "arrow.clockwise")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .background(Color.zhixuCinnabar, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    private func stagePickedFile(from url: URL, subDir: String, requirePresentationExt: Bool) -> Result<StagedDraftUploadFile, DraftUploadHttpError> {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer {
+            if accessed { url.stopAccessingSecurityScopedResource() }
+        }
+
+        let displayName = url.lastPathComponent.isEmpty
+            ? (requirePresentationExt ? "presentation.pdf" : "attachment.bin")
+            : url.lastPathComponent
+        let ext = url.pathExtension.lowercased()
+        if requirePresentationExt && !zhixuSupportedPresentationExts.contains(ext) {
+            return .failure(DraftUploadHttpError(statusCode: 422, message: "仅支持导入 .pdf、.ppt 或 .pptx 文件。"))
+        }
+
+        let vals = try? url.resourceValues(forKeys: [.fileSizeKey])
+        let attrSize = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0
+        let rawSize = Int64(vals?.fileSize ?? 0)
+        let resolvedSize = max(rawSize, attrSize)
+        if resolvedSize > zhixuPresentationMaxBytes {
+            return .failure(DraftUploadHttpError(statusCode: 413, message: "文件体积超过 200 MB 上限，无法上传。"))
+        }
+
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent(subDir, isDirectory: true)
+        do {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            let dest = dir.appendingPathComponent("\(UUID().uuidString)_\(displayName)")
+            if fm.fileExists(atPath: dest.path) {
+                try fm.removeItem(at: dest)
+            }
+            try fm.copyItem(at: url, to: dest)
+            let copiedSize = (try? fm.attributesOfItem(atPath: dest.path)[.size] as? NSNumber)?.int64Value ?? resolvedSize
+            if copiedSize <= 0 {
+                try? fm.removeItem(at: dest)
+                return .failure(DraftUploadHttpError(statusCode: 400, message: "所选文件内容为空，无法上传。"))
+            }
+            if copiedSize > zhixuPresentationMaxBytes {
+                try? fm.removeItem(at: dest)
+                return .failure(DraftUploadHttpError(statusCode: 413, message: "文件体积超过 200 MB 上限，无法上传。"))
+            }
+            return .success(StagedDraftUploadFile(
+                localURL: dest,
+                displayName: displayName,
+                fileSizeBytes: copiedSize,
+                mimeType: mimeTypeForExtension(ext)
+            ))
+        } catch {
+            return .failure(DraftUploadHttpError(statusCode: 0, message: "无法读取所选文件：\(error.localizedDescription)"))
+        }
+    }
+
+    private func mimeTypeForExtension(_ ext: String) -> String {
+        switch ext.lowercased() {
+        case "pdf":
+            return "application/pdf"
+        case "ppt":
+            return "application/vnd.ms-powerpoint"
+        case "pptx":
+            return "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        default:
+            return UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream"
+        }
+    }
+
+    private func handlePickedPresentationFile(_ result: Result<[URL], Error>) {
+        guard !isUploadBusy else { return }
+        switch result {
+        case .failure(let err):
+            previewError = err.localizedDescription
+        case .success(let urls):
+            guard let url = urls.first else { return }
+            if let old = importState?.cachedFileURL {
+                try? FileManager.default.removeItem(at: old)
+            }
+            switch stagePickedFile(from: url, subDir: "zhixu_presentation_imports", requirePresentationExt: true) {
+            case .failure(let err):
+                importState = IosPresentationImportState(
+                    phase: .error,
+                    fileName: url.lastPathComponent.isEmpty ? "所选演示文件" : url.lastPathComponent,
+                    errorMessage: err.message
+                )
+            case .success(let staged):
+                Task { @MainActor in
+                    await executePresentationImport(staged: staged, reuseDraftId: nil)
+                }
+            }
+        }
+    }
+
+    private func retryPresentationImport() {
+        guard let current = importState, !current.isActive, !isUploadingAttachment else { return }
+        guard let cachedURL = current.cachedFileURL,
+              FileManager.default.fileExists(atPath: cachedURL.path) else {
+            importState?.errorMessage = "临时文件已失效，请重新选择文件上传。"
+            return
+        }
+        let staged = StagedDraftUploadFile(
+            localURL: cachedURL,
+            displayName: current.fileName,
+            fileSizeBytes: max(current.fileSizeBytes, 1),
+            mimeType: current.mimeType
+        )
+        let reuse = current.draftId.isEmpty ? nil : current.draftId
+        Task { @MainActor in
+            await executePresentationImport(staged: staged, reuseDraftId: reuse)
+        }
+    }
+
+    private func dismissImportState() {
+        guard let current = importState, !current.isActive else { return }
+        if let old = current.cachedFileURL {
+            try? FileManager.default.removeItem(at: old)
+        }
+        importState = nil
+    }
+
+    @MainActor
+    private func executePresentationImport(staged: StagedDraftUploadFile, reuseDraftId: String?) async {
+        guard !(importState?.isActive ?? false) else { return }
+        previewError = nil
+        noticeBanner = nil
+        var workingDraftId = reuseDraftId ?? ""
+        importState = IosPresentationImportState(
+            phase: workingDraftId.isEmpty ? .creatingDraft : .uploading,
+            fileName: staged.displayName,
+            fileSizeBytes: staged.fileSizeBytes,
+            totalBytes: staged.fileSizeBytes,
+            draftId: workingDraftId,
+            cachedFileURL: staged.localURL,
+            mimeType: staged.mimeType
+        )
+
+        do {
+            if workingDraftId.isEmpty {
+                workingDraftId = try await createEmptyDraftId()
+            }
+            importState?.draftId = workingDraftId
+            importState?.phase = .uploading
+            importState?.bytesUploaded = 0
+            importState?.totalBytes = staged.fileSizeBytes
+
+            let auth = try await loadUploadAuthSnapshot()
+            let res = try await ZhixuStreamingMultipartUploader.upload(
+                bridge: store.bridge,
+                auth: auth,
+                draftId: workingDraftId,
+                fileURL: staged.localURL,
+                displayName: staged.displayName,
+                mimeType: staged.mimeType,
+                presentation: true
+            ) { sent, total in
+                guard var current = self.importState, current.isActive else { return }
+                current.bytesUploaded = sent
+                current.totalBytes = total
+                if sent >= total {
+                    current.phase = .converting
+                } else {
+                    current.phase = .uploading
+                }
+                self.importState = current
+            }
+
+            try? FileManager.default.removeItem(at: staged.localURL)
+            let rawUrl = (res.presentation_url?.isEmpty == false)
+                ? res.presentation_url!
+                : "/present/draft/\(workingDraftId)"
+            let fullUrl = store.bridge.resolveUrl(pathOrUrl: rawUrl)
+            let fallbackTitle = URL(fileURLWithPath: staged.displayName).deletingPathExtension().lastPathComponent
+            let resolvedTitle = (res.meta?.title?.isEmpty == false)
+                ? res.meta!.title!
+                : (fallbackTitle.isEmpty ? "导入的演示" : fallbackTitle)
+
+            importState = IosPresentationImportState(
+                phase: .success,
+                fileName: staged.displayName,
+                fileSizeBytes: staged.fileSizeBytes,
+                bytesUploaded: staged.fileSizeBytes,
+                totalBytes: staged.fileSizeBytes,
+                draftId: workingDraftId,
+                title: resolvedTitle,
+                format: res.imported?.format ?? "",
+                pages: res.imported?.pages ?? 0,
+                presentationUrl: fullUrl,
+                cachedFileURL: nil,
+                mimeType: staged.mimeType
+            )
+            store.bridge.refreshPresentations(initial: false)
+        } catch {
+            let discardDraftId: Bool = {
+                if let http = error as? DraftUploadHttpError {
+                    return http.statusCode == 404 || http.statusCode == 409
+                }
+                return false
+            }()
+            importState = IosPresentationImportState(
+                phase: .error,
+                fileName: staged.displayName,
+                fileSizeBytes: staged.fileSizeBytes,
+                draftId: discardDraftId ? "" : workingDraftId,
+                errorMessage: error.localizedDescription,
+                cachedFileURL: staged.localURL,
+                mimeType: staged.mimeType
+            )
+        }
+    }
+
+    private func handlePickedDraftAttachment(_ result: Result<[URL], Error>) {
+        let target = attachmentTargetDraft
+        attachmentTargetDraft = nil
+        guard let item = target, item.kind == "draft", !isUploadBusy else { return }
+
+        switch result {
+        case .failure(let err):
+            previewError = err.localizedDescription
+        case .success(let urls):
+            guard let url = urls.first else { return }
+            switch stagePickedFile(from: url, subDir: "zhixu_draft_attachments", requirePresentationExt: false) {
+            case .failure(let err):
+                previewError = err.message
+            case .success(let staged):
+                Task { @MainActor in
+                    await executeDraftAttachmentUpload(item: item, staged: staged)
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private func executeDraftAttachmentUpload(item: IosPresentationItem, staged: StagedDraftUploadFile) async {
+        guard !isUploadBusy else {
+            try? FileManager.default.removeItem(at: staged.localURL)
+            return
+        }
+        isUploadingAttachment = true
+        previewError = nil
+        noticeBanner = nil
+        attachmentBannerMessage = "正在为「\(item.title)」上传附件「\(staged.displayName)」…"
+        defer {
+            try? FileManager.default.removeItem(at: staged.localURL)
+            isUploadingAttachment = false
+            attachmentBannerMessage = nil
+        }
+
+        do {
+            let auth = try await loadUploadAuthSnapshot()
+            _ = try await ZhixuStreamingMultipartUploader.upload(
+                bridge: store.bridge,
+                auth: auth,
+                draftId: item.targetId,
+                fileURL: staged.localURL,
+                displayName: staged.displayName,
+                mimeType: staged.mimeType,
+                presentation: false
+            ) { sent, total in
+                let pct = Int((Double(sent) / Double(max(total, 1))) * 100)
+                if sent >= total {
+                    self.attachmentBannerMessage = "正在处理附件「\(staged.displayName)」…"
+                } else {
+                    self.attachmentBannerMessage = "正在上传附件「\(staged.displayName)」 \(pct)%"
+                }
+            }
+            noticeBanner = "已为「\(item.title)」添加附件「\(staged.displayName)」"
+            store.bridge.refreshPresentations(initial: false)
+        } catch {
+            previewError = error.localizedDescription
+        }
+    }
+
+    private func createEmptyDraftId() async throws -> String {
+        try await withCheckedThrowingContinuation { cont in
+            store.bridge.createEmptyDraftAsync(
+                onSuccess: { draftId in
+                    cont.resume(returning: draftId)
+                },
+                onError: { msg in
+                    cont.resume(throwing: DraftUploadHttpError(statusCode: 0, message: msg))
+                }
+            )
+        }
+    }
+
+    private func loadUploadAuthSnapshot() async throws -> IosUploadAuthSnapshot {
+        try await withCheckedThrowingContinuation { cont in
+            store.bridge.loadUploadAuthSnapshotAsync(
+                onSuccess: { snapshot in
+                    cont.resume(returning: snapshot)
+                },
+                onError: { msg in
+                    cont.resume(throwing: DraftUploadHttpError(statusCode: 0, message: msg))
+                }
+            )
+        }
+    }
+
+    private func startMobileSpeaker(kind: String, targetId: String, fallbackTitle: String, busyKey: String) {
+        guard busyItemId == nil else { return }
+        busyItemId = busyKey
+        previewError = nil
+        store.bridge.startSpeakerSessionAsync(
+            kind: kind,
+            targetId: targetId,
+            onSuccess: { res in
+                Task { @MainActor in
+                    busyItemId = nil
+                    let resolvedTitle = res.title.isEmpty ? fallbackTitle : res.title
+                    activeSpeaker = SpeakerRoute(sid: res.id, title: resolvedTitle)
+                }
+            },
+            onError: { msg in
+                Task { @MainActor in
+                    busyItemId = nil
+                    previewError = msg
+                }
+            }
+        )
     }
 
     private func openInteractivePreview(_ item: IosPresentationItem) {
@@ -828,6 +1610,17 @@ struct ZhixuPresentationsView: View {
             } label: {
                 Label("进入同步讲稿", systemImage: "dot.radiowaves.left.and.right")
             }
+        } else {
+            Button {
+                startMobileSpeaker(
+                    kind: item.kind,
+                    targetId: item.targetId,
+                    fallbackTitle: item.title,
+                    busyKey: item.id
+                )
+            } label: {
+                Label("开启手机讲稿", systemImage: "iphone.radiowaves.left.and.right")
+            }
         }
 
         Button {
@@ -842,6 +1635,17 @@ struct ZhixuPresentationsView: View {
             } label: {
                 Label("查看讲稿 PDF", systemImage: "doc.text")
             }
+        }
+
+        if item.kind == "draft" {
+            Divider()
+            Button {
+                attachmentTargetDraft = item
+                showAttachmentImporter = true
+            } label: {
+                Label("添加附件", systemImage: "paperclip")
+            }
+            .disabled(isUploadBusy)
         }
     }
 
@@ -4715,7 +5519,14 @@ struct WKWebViewRepresentable: UIViewRepresentable {
     let localFilePath: String?
 
     func makeUIView(context: Context) -> WKWebView {
-        let webView = WKWebView()
+        let config = WKWebViewConfiguration()
+        config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []
+        if #available(iOS 15.4, *) {
+            config.preferences.isElementFullscreenEnabled = true
+        }
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.allowsBackForwardNavigationGestures = true
         loadContent(into: webView)
         return webView
     }
@@ -4762,6 +5573,7 @@ struct WKWebViewRepresentable: UIViewRepresentable {
 struct ZhixuWebPreviewView: View {
     let bridge: ZhixuIosBridge
     let route: WebPreviewRoute
+    var keepScreenOn: Bool = false
     @Environment(\.dismiss) private var dismiss
     @State private var shareItem: ZhixuShareItem? = nil
 
@@ -4782,6 +5594,16 @@ struct ZhixuWebPreviewView: View {
                     }
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("完成") { dismiss() }
+                    }
+                }
+                .onAppear {
+                    if keepScreenOn {
+                        UIApplication.shared.isIdleTimerDisabled = bridge.currentAppSettings().keepScreenOn
+                    }
+                }
+                .onDisappear {
+                    if keepScreenOn {
+                        UIApplication.shared.isIdleTimerDisabled = false
                     }
                 }
                 .sheet(item: $shareItem) { item in

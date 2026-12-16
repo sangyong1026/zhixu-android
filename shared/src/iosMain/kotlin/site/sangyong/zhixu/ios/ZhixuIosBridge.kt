@@ -15,6 +15,7 @@ import site.sangyong.zhixu.data.model.PaperDto
 import site.sangyong.zhixu.data.model.ReadingOverviewResponse
 import site.sangyong.zhixu.data.model.SaveAnnotationRequest
 import site.sangyong.zhixu.data.model.SpeakerSlide
+import site.sangyong.zhixu.data.model.StartSpeakerResponse
 import site.sangyong.zhixu.data.model.researchLayoutDisplayName
 import site.sangyong.zhixu.data.prefs.AppSettings
 import site.sangyong.zhixu.data.prefs.AppThemeMode
@@ -85,6 +86,13 @@ data class IosStorageStats(
     val files: List<IosCachedFileItem>
 )
 
+data class IosUploadAuthSnapshot(
+    val baseUrl: String,
+    val origin: String,
+    val csrfToken: String,
+    val cookieHeader: String
+)
+
 data class IosPresentationItem(
     val id: String,
     val targetId: String,
@@ -95,6 +103,7 @@ data class IosPresentationItem(
     val statusLabel: String,
     val coverUrl: String,
     val previewUrl: String,
+    val presentationUrl: String = "",
     val pdfExportable: Boolean,
     val notesPdfUrl: String? = null,
     val attachments: List<MaterialAttachmentDto> = emptyList(),
@@ -105,6 +114,7 @@ data class IosPresentationItem(
 data class IosPresentationsState(
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
+    val canImportPresentation: Boolean = false,
     val items: List<IosPresentationItem> = emptyList(),
     val error: String? = null
 )
@@ -205,6 +215,10 @@ class ZhixuIosBridge {
                         s.kind == "draft" -> "$origin/api/editor/decks/${s.id}/preview"
                         else -> "$origin/materials/${s.id}/"
                     }
+                    val resolvedPresentationUrl = s.presentationUrl
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { gateway.client.resolveUrl(it) }
+                        .orEmpty()
                     val status = if (s.kind == "draft") {
                         if (s.hasPublished || s.hasUnpublishedChanges) "草稿（有未发布更新）" else "草稿"
                     } else {
@@ -221,6 +235,7 @@ class ZhixuIosBridge {
                             statusLabel = status,
                             coverUrl = resolvedCover,
                             previewUrl = targetUrl,
+                            presentationUrl = resolvedPresentationUrl,
                             pdfExportable = s.pdfExportable,
                             notesPdfUrl = matchingMat?.notesUrl?.takeIf { it.lowercase().endsWith(".pdf") },
                             attachments = matchingMat?.attachments.orEmpty(),
@@ -234,6 +249,10 @@ class ZhixuIosBridge {
                     if (m.id in seenMatIds) return@forEach
                     val resolvedCover = if (m.coverUrl.isNotBlank()) gateway.client.resolveUrl(m.coverUrl) else ""
                     val targetUrl = if (m.url.isNotBlank()) gateway.client.resolveUrl(m.url) else "$origin/materials/${m.id}/"
+                    val resolvedPresentationUrl = m.presentationUrl
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { gateway.client.resolveUrl(it) }
+                        .orEmpty()
                     cards.add(
                         IosPresentationItem(
                             id = "published:${m.id}",
@@ -245,6 +264,7 @@ class ZhixuIosBridge {
                             statusLabel = "已发布",
                             coverUrl = resolvedCover,
                             previewUrl = targetUrl,
+                            presentationUrl = resolvedPresentationUrl,
                             pdfExportable = m.pdfExportable,
                             notesPdfUrl = m.notesUrl.takeIf { it.lowercase().endsWith(".pdf") },
                             attachments = m.attachments,
@@ -253,11 +273,12 @@ class ZhixuIosBridge {
                         )
                     )
                 }
-                cards.sortedByDescending { it.liveSession != null }
-            }.onSuccess { cards ->
+                cards.sortedByDescending { it.liveSession != null } to (studio != null)
+            }.onSuccess { (cards, canImport) ->
                 _presentationsState.value = IosPresentationsState(
                     isLoading = false,
                     isRefreshing = false,
+                    canImportPresentation = canImport,
                     items = cards,
                     error = null
                 )
@@ -278,10 +299,10 @@ class ZhixuIosBridge {
     ) {
         mainScope.launch {
             runCatching {
-                val rawUrl = if (item.kind == "draft") {
-                    gateway.createDraftPreview(item.targetId).url
-                } else {
-                    item.previewUrl
+                val rawUrl = when {
+                    item.presentationUrl.isNotBlank() -> item.presentationUrl
+                    item.kind == "draft" -> gateway.createDraftPreview(item.targetId).url
+                    else -> item.previewUrl
                 }
                 if (rawUrl.isBlank()) throw IllegalStateException("该演示文稿暂不支持实时预览。")
                 gateway.client.resolveUrl(rawUrl)
@@ -290,6 +311,52 @@ class ZhixuIosBridge {
             }
         }
     }
+
+    fun createEmptyDraftAsync(
+        onSuccess: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        mainScope.launch {
+            runCatching {
+                gateway.createEmptyDraft().id
+            }.onSuccess(onSuccess).onFailure { err ->
+                onError(gateway.formatError(err))
+            }
+        }
+    }
+
+    fun loadUploadAuthSnapshotAsync(
+        onSuccess: (IosUploadAuthSnapshot) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        mainScope.launch {
+            runCatching {
+                gateway.buildUploadAuthSnapshot()
+            }.onSuccess(onSuccess).onFailure { err ->
+                onError(gateway.formatError(err))
+            }
+        }
+    }
+
+    fun startSpeakerSessionAsync(
+        kind: String,
+        targetId: String,
+        onSuccess: (StartSpeakerResponse) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        mainScope.launch {
+            runCatching {
+                gateway.startSpeakerSession(kind, targetId)
+            }.onSuccess(onSuccess).onFailure { err ->
+                onError(gateway.formatError(err))
+            }
+        }
+    }
+
+    fun resolveUrl(pathOrUrl: String): String = gateway.client.resolveUrl(pathOrUrl)
+
+    fun formatUploadHttpError(statusCode: Int, rawBody: String): String =
+        gateway.client.parseErrorMessageFromBody(statusCode, rawBody)
 
     fun loadAuthImagePathAsync(
         rawUrl: String,
