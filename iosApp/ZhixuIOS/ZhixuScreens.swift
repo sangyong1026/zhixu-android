@@ -165,13 +165,7 @@ struct ZhixuHomeView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 14) {
                         if store.homeState.isLoading {
-                            HStack {
-                                Spacer()
-                                ProgressView()
-                                    .tint(Color.zhixuCinnabar)
-                                    .padding(.vertical, 48)
-                                Spacer()
-                            }
+                            ZhixuHomeSkeletonView()
                         } else {
                             if let err = store.homeState.error, !err.isEmpty {
                                 errorBanner(err)
@@ -342,7 +336,8 @@ struct ZhixuHomeView: View {
                             label: "电脑正在演示",
                             background: .zhixuLiveGreenWash,
                             foreground: .zhixuLiveGreen,
-                            dotColor: .zhixuLiveGreen
+                            dotColor: .zhixuLiveGreen,
+                            pulseDot: session.live
                         )
                         Spacer()
                         Text("第 \(session.page + 1) / \(max(session.total, 1)) 页")
@@ -356,6 +351,7 @@ struct ZhixuHomeView: View {
                                 ForEach(Array(sessions.enumerated()), id: \.element.id) { idx, item in
                                     let sel = idx == selectedIndex
                                     Button {
+                                        ZhixuHaptics.selection()
                                         selectedSessionIdx = idx
                                     } label: {
                                         Text(item.title.isEmpty ? "演示 \(idx + 1)" : item.title)
@@ -438,6 +434,9 @@ struct ZhixuHomeView: View {
                                 .lineLimit(2)
                                 .multilineTextAlignment(.leading)
 
+                            let safeTotal = max(Double(item.paper.pages), 1.0)
+                            let readingProg = min(max(Double(page) / safeTotal, 0.0), 1.0)
+                            let pct = Int((readingProg * 100.0).rounded())
                             HStack(spacing: 6) {
                                 Text("第 \(page) / \(max(item.paper.pages, 1)) 页")
                                     .font(.system(size: 12, weight: .bold))
@@ -445,6 +444,10 @@ struct ZhixuHomeView: View {
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 3.5)
                                     .background(Color.zhixuPanelBg, in: RoundedRectangle(cornerRadius: 7))
+
+                                Text("\(pct)%")
+                                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(Color.zhixuCinnabar)
 
                                 if item.isOffline {
                                     Label("已离线", systemImage: "doc.badge.checkmark")
@@ -455,6 +458,7 @@ struct ZhixuHomeView: View {
                                         .background(Color.zhixuLiveGreenWash, in: RoundedRectangle(cornerRadius: 7))
                                 }
                             }
+                            ZhixuReadingProgressBar(progress: readingProg, height: 3)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -507,6 +511,13 @@ struct ZhixuHomeView: View {
                                 Text("第 \(p) / \(max(row.paper.pages, 1)) 页 · \(row.isOffline ? "已离线" : "在线")")
                                     .font(.system(size: 12))
                                     .foregroundStyle(Color.zhixuInkMuted)
+                                if row.paper.pages > 1 && row.paper.reading != nil {
+                                    ZhixuReadingProgressBar(
+                                        progress: Double(p) / Double(row.paper.pages),
+                                        height: 2.5
+                                    )
+                                    .padding(.top, 2)
+                                }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -925,6 +936,27 @@ struct ZhixuPresentationsView: View {
     @State private var showAttachmentImporter: Bool = false
     @State private var isUploadingAttachment: Bool = false
     @State private var attachmentBannerMessage: String? = nil
+    @State private var kindFilter: String = "all" // "all" | "published" | "draft"
+    @State private var searchQuery: String = ""
+
+    private var hasDrafts: Bool { store.presentationsState.items.contains { $0.kind == "draft" } }
+    private var hasPublished: Bool { store.presentationsState.items.contains { $0.kind == "published" } }
+
+    private var filteredPresentationItems: [IosPresentationItem] {
+        let byKind: [IosPresentationItem]
+        if !(hasDrafts && hasPublished) || kindFilter == "all" {
+            byKind = store.presentationsState.items
+        } else {
+            byKind = store.presentationsState.items.filter { $0.kind == kindFilter }
+        }
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        if q.isEmpty { return byKind }
+        return byKind.filter {
+            $0.title.localizedCaseInsensitiveContains(q) ||
+            $0.topic.localizedCaseInsensitiveContains(q) ||
+            $0.statusLabel.localizedCaseInsensitiveContains(q)
+        }
+    }
 
     private static var presentationAllowedTypes: [UTType] {
         var list: [UTType] = [.pdf]
@@ -1001,11 +1033,7 @@ struct ZhixuPresentationsView: View {
                     }
 
                     if store.presentationsState.isLoading {
-                        HStack {
-                            Spacer()
-                            ProgressView().tint(Color.zhixuCinnabar).padding(.vertical, 48)
-                            Spacer()
-                        }
+                        ZhixuPresentationsSkeletonView()
                     } else if store.presentationsState.items.isEmpty {
                         VStack(spacing: 12) {
                             Image(systemName: "play.rectangle.on.rectangle")
@@ -1032,8 +1060,35 @@ struct ZhixuPresentationsView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 48)
                     } else {
-                        ForEach(store.presentationsState.items, id: \.id) { item in
-                            presentationCard(item)
+                        if hasDrafts && hasPublished {
+                            HStack(spacing: 8) {
+                                ForEach([("all", "全部"), ("published", "已发布"), ("draft", "草稿")], id: \.0) { key, label in
+                                    let selected = kindFilter == key
+                                    Button {
+                                        ZhixuHaptics.selection()
+                                        kindFilter = key
+                                    } label: {
+                                        Text(label)
+                                            .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
+                                            .foregroundStyle(selected ? Color.zhixuPaperBg : Color.zhixuInkPrimary)
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 6)
+                                            .background(selected ? Color.zhixuInkPrimary : Color.zhixuSheetWhite, in: Capsule())
+                                            .overlay(Capsule().stroke(selected ? Color.zhixuInkPrimary : Color.zhixuHairline, lineWidth: 0.7))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                Spacer()
+                            }
+                        }
+                        let shown = filteredPresentationItems
+                        if shown.isEmpty {
+                            ContentUnavailableView("未找到匹配的演示文稿", systemImage: "magnifyingglass")
+                                .padding(.vertical, 32)
+                        } else {
+                            ForEach(shown, id: \.id) { item in
+                                presentationCard(item)
+                            }
                         }
                     }
                 }
@@ -1042,6 +1097,19 @@ struct ZhixuPresentationsView: View {
                 .padding(.bottom, 22)
             }
             .background(Color.zhixuPaperBg.ignoresSafeArea())
+            .scrollDismissesKeyboard(.interactively)
+            .searchable(
+                text: $searchQuery,
+                placement: .navigationBarDrawer(displayMode: .automatic),
+                prompt: "搜索标题、主题或状态"
+            )
+            .task(id: noticeBanner) {
+                guard let current = noticeBanner, !current.isEmpty else { return }
+                try? await Task.sleep(nanoseconds: 3_200_000_000)
+                if noticeBanner == current {
+                    withAnimation(.easeOut(duration: 0.2)) { noticeBanner = nil }
+                }
+            }
             .refreshable {
                 store.bridge.refreshPresentations(initial: false)
                 try? await Task.sleep(nanoseconds: 450_000_000)
@@ -1693,7 +1761,8 @@ struct ZhixuPresentationsView: View {
                                     label: "电脑播放中 · 第 \(live.page + 1)/\(max(live.total, 1)) 页",
                                     background: .zhixuLiveGreenWash,
                                     foreground: .zhixuLiveGreen,
-                                    dotColor: .zhixuLiveGreen
+                                    dotColor: .zhixuLiveGreen,
+                                    pulseDot: true
                                 )
                             }
                             Spacer()
@@ -2212,6 +2281,73 @@ struct ZhixuLibraryView: View {
                         .padding(.vertical, 4)
                     }
 
+                    // Quick filter & sort bar
+                    let hasActiveFilter = !store.libraryState.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                        store.libraryState.selectedCategoryId != nil ||
+                        store.libraryState.onlyOffline ||
+                        store.libraryState.onlyBookmarked
+                    HStack(spacing: 8) {
+                        Button {
+                            ZhixuHaptics.selection()
+                            store.bridge.libraryController.toggleOnlyOffline()
+                        } label: {
+                            Label("仅离线", systemImage: "doc.badge.checkmark")
+                                .font(.system(size: 12, weight: store.libraryState.onlyOffline ? .semibold : .medium))
+                                .foregroundStyle(store.libraryState.onlyOffline ? Color.zhixuCinnabar : Color.zhixuInkPrimary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5.5)
+                                .background(store.libraryState.onlyOffline ? Color.zhixuRedWash : Color.zhixuSheetWhite, in: Capsule())
+                                .overlay(Capsule().stroke(store.libraryState.onlyOffline ? Color.zhixuRedWashBorder : Color.zhixuHairline, lineWidth: 0.7))
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            ZhixuHaptics.selection()
+                            store.bridge.libraryController.toggleOnlyBookmarked()
+                        } label: {
+                            Label("仅收藏", systemImage: "bookmark.fill")
+                                .font(.system(size: 12, weight: store.libraryState.onlyBookmarked ? .semibold : .medium))
+                                .foregroundStyle(store.libraryState.onlyBookmarked ? Color.zhixuCinnabar : Color.zhixuInkPrimary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5.5)
+                                .background(store.libraryState.onlyBookmarked ? Color.zhixuRedWash : Color.zhixuSheetWhite, in: Capsule())
+                                .overlay(Capsule().stroke(store.libraryState.onlyBookmarked ? Color.zhixuRedWashBorder : Color.zhixuHairline, lineWidth: 0.7))
+                        }
+                        .buttonStyle(.plain)
+
+                        if hasActiveFilter {
+                            Text("\(store.libraryState.filteredPapers.count)/\(store.libraryState.allPapers.count)")
+                                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                                .foregroundStyle(Color.zhixuInkMuted)
+                        }
+
+                        Spacer()
+
+                        Menu {
+                            ForEach([LibrarySortMode.recentRead, .newest, .title, .mostNotes], id: \.self) { mode in
+                                Button {
+                                    ZhixuHaptics.selection()
+                                    store.bridge.libraryController.setSortMode(mode: mode)
+                                } label: {
+                                    if store.libraryState.sortMode == mode {
+                                        Label(mode.label, systemImage: "checkmark")
+                                    } else {
+                                        Text(mode.label)
+                                    }
+                                }
+                            }
+                        } label: {
+                            Label(store.libraryState.sortMode.label, systemImage: "arrow.up.arrow.down")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(Color.zhixuInkPrimary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5.5)
+                                .background(Color.zhixuSheetWhite, in: Capsule())
+                                .overlay(Capsule().stroke(Color.zhixuHairline, lineWidth: 0.7))
+                        }
+                    }
+                    .padding(.horizontal, 16)
+
                     if let notice = store.libraryState.notice, !notice.isEmpty {
                         HStack {
                             Text(notice)
@@ -2244,19 +2380,26 @@ struct ZhixuLibraryView: View {
 
                     let rows = store.libraryState.filteredPapers
                     if store.libraryState.isLoading {
-                        HStack {
-                            Spacer()
-                            ProgressView().tint(Color.zhixuCinnabar).padding(.vertical, 36)
-                            Spacer()
-                        }
+                        ZhixuLibrarySkeletonView()
                     } else if rows.isEmpty {
-                        VStack(spacing: 8) {
+                        VStack(spacing: 10) {
                             Image(systemName: "books.vertical")
                                 .font(.system(size: 28))
                                 .foregroundStyle(Color.zhixuInkSubtle)
                             Text("暂无匹配的文献")
                                 .font(.system(size: 14))
                                 .foregroundStyle(Color.zhixuInkMuted)
+                            if hasActiveFilter {
+                                Button("清除筛选") {
+                                    ZhixuHaptics.selection()
+                                    store.bridge.libraryController.clearAllFilters()
+                                }
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(Color.zhixuCinnabar)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 7)
+                                .background(Color.zhixuRedWash, in: Capsule())
+                            }
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 48)
@@ -2274,19 +2417,44 @@ struct ZhixuLibraryView: View {
                                             width: 44
                                         )
                                         VStack(alignment: .leading, spacing: 5) {
-                                            Text(row.paper.title)
-                                                .font(.system(size: 15, weight: .semibold))
-                                                .foregroundStyle(Color.zhixuInkPrimary)
-                                                .lineLimit(2)
-                                                .multilineTextAlignment(.leading)
+                                            HStack(alignment: .top, spacing: 6) {
+                                                Text(row.paper.title)
+                                                    .font(.system(size: 15, weight: .semibold))
+                                                    .foregroundStyle(Color.zhixuInkPrimary)
+                                                    .lineLimit(2)
+                                                    .multilineTextAlignment(.leading)
+                                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                                if row.paper.bookmarked || row.paper.reading?.bookmarked == true {
+                                                    Image(systemName: "bookmark.fill")
+                                                        .font(.system(size: 12))
+                                                        .foregroundStyle(Color.zhixuCinnabar)
+                                                        .padding(.top, 2)
+                                                }
+                                            }
                                             let p = row.paper.reading?.page ?? 1
-                                            Text("\(row.categoryName) · 第 \(p)/\(max(row.paper.pages, 1)) 页")
-                                                .font(.system(size: 12))
-                                                .foregroundStyle(Color.zhixuInkMuted)
-                                                .lineLimit(1)
+                                            let finished = row.paper.pages > 1 && row.paper.reading != nil && p >= row.paper.pages
+                                            HStack(spacing: 4) {
+                                                Text("\(row.categoryName) · 第 \(p)/\(max(row.paper.pages, 1)) 页")
+                                                    .font(.system(size: 12))
+                                                    .foregroundStyle(Color.zhixuInkMuted)
+                                                    .lineLimit(1)
+                                                if finished {
+                                                    Text("· 已读完")
+                                                        .font(.system(size: 11.5, weight: .semibold))
+                                                        .foregroundStyle(Color.zhixuLiveGreen)
+                                                }
+                                            }
+                                            if row.paper.pages > 1 && row.paper.reading != nil {
+                                                ZhixuReadingProgressBar(
+                                                    progress: Double(p) / Double(row.paper.pages),
+                                                    height: 2.5,
+                                                    fillColor: finished ? .zhixuLiveGreen : .zhixuCinnabar
+                                                )
+                                            }
                                         }
                                         Spacer()
                                         Button {
+                                            ZhixuHaptics.selection()
                                             store.bridge.libraryController.toggleOffline(row: row)
                                         } label: {
                                             if isDownloading {
@@ -2360,6 +2528,14 @@ struct ZhixuLibraryView: View {
                 .padding(.vertical, 8)
             }
             .background(Color.zhixuPaperBg.ignoresSafeArea())
+            .scrollDismissesKeyboard(.interactively)
+            .task(id: store.libraryState.notice) {
+                guard let current = store.libraryState.notice, !current.isEmpty else { return }
+                try? await Task.sleep(nanoseconds: 3_200_000_000)
+                if store.libraryState.notice == current {
+                    store.bridge.libraryController.clearNotice()
+                }
+            }
             .refreshable {
                 store.bridge.libraryController.refresh(initial: false)
                 try? await Task.sleep(nanoseconds: 450_000_000)
@@ -2425,6 +2601,7 @@ struct ZhixuLibraryView: View {
     private func categoryGlassChip(title: String, id: String?) -> some View {
         let selected = store.libraryState.selectedCategoryId == id
         Button {
+            ZhixuHaptics.selection()
             store.bridge.libraryController.selectCategory(categoryId: id)
         } label: {
             Text(title)
@@ -2467,6 +2644,7 @@ struct ZhixuAgentView: View {
     @State private var activePreview: WebPreviewRoute? = nil
     @State private var pendingDeleteConv: AgentDeleteTarget? = nil
     @State private var pendingDeleteActiveConv: AgentDeleteTarget? = nil
+    @State private var composerDraft: String = ""
     @FocusState private var composerFocused: Bool
 
     private struct AgentDeleteTarget: Identifiable {
@@ -2522,6 +2700,7 @@ struct ZhixuAgentView: View {
                         HStack(spacing: 8) {
                             if store.agentState.webSearchAvailable {
                                 Button {
+                                    ZhixuHaptics.selection()
                                     store.bridge.agentCoordinator.setWebSearchEnabled(enabled: !store.agentState.webSearchEnabled)
                                 } label: {
                                     Label(
@@ -2583,6 +2762,7 @@ struct ZhixuAgentView: View {
 
                             ForEach(store.agentState.attachedPapers, id: \.paperId) { chip in
                                 Button {
+                                    ZhixuHaptics.selection()
                                     store.bridge.agentCoordinator.removePaper(paperId: chip.paperId)
                                 } label: {
                                     HStack(spacing: 4) {
@@ -2605,6 +2785,7 @@ struct ZhixuAgentView: View {
 
                             ForEach(store.agentState.attachedAnnotations, id: \.annotationId) { ann in
                                 Button {
+                                    ZhixuHaptics.selection()
                                     store.bridge.agentCoordinator.removeAnnotation(annotationId: ann.annotationId)
                                 } label: {
                                     HStack(spacing: 4) {
@@ -2627,6 +2808,7 @@ struct ZhixuAgentView: View {
 
                             ForEach(store.agentState.attachedFiles, id: \.id) { file in
                                 Button {
+                                    ZhixuHaptics.selection()
                                     store.bridge.agentCoordinator.removeAttachedFile(fileId: file.id)
                                 } label: {
                                     HStack(spacing: 4) {
@@ -2681,10 +2863,7 @@ struct ZhixuAgentView: View {
 
                         TextField(
                             "输入问题，支持论文/附件与图表…",
-                            text: Binding(
-                                get: { store.agentState.composerText },
-                                set: { store.bridge.agentCoordinator.updateComposerText(text: $0) }
-                            ),
+                            text: $composerDraft,
                             axis: .vertical
                         )
                         .lineLimit(1...4)
@@ -2695,6 +2874,7 @@ struct ZhixuAgentView: View {
 
                         if isRunning {
                             Button {
+                                ZhixuHaptics.selection()
                                 store.bridge.agentCoordinator.cancelCurrentTask()
                             } label: {
                                 Image(systemName: "stop.fill")
@@ -2705,9 +2885,14 @@ struct ZhixuAgentView: View {
                             }
                             .buttonStyle(.plain)
                         } else {
-                            let canSend = !store.agentState.isSending && !store.agentState.composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            let trimmed = composerDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                            let canSend = !store.agentState.isSending && !trimmed.isEmpty
                             Button {
+                                ZhixuHaptics.light()
                                 composerFocused = false
+                                let textToSend = composerDraft
+                                composerDraft = ""
+                                store.bridge.agentCoordinator.updateComposerText(text: textToSend)
                                 store.bridge.agentCoordinator.sendMessage()
                             } label: {
                                 Image(systemName: "arrow.up")
@@ -2749,6 +2934,7 @@ struct ZhixuAgentView: View {
                         if let activeId = store.agentState.activeConversationId, !activeId.isEmpty {
                             Menu {
                                 Button {
+                                    composerDraft = ""
                                     store.bridge.agentCoordinator.startNewConversation(keepAttachments: false)
                                 } label: {
                                     Label("新建对话", systemImage: "square.and.pencil")
@@ -2767,6 +2953,7 @@ struct ZhixuAgentView: View {
                             }
                         }
                         Button {
+                            composerDraft = ""
                             store.bridge.agentCoordinator.startNewConversation(keepAttachments: false)
                         } label: {
                             Image(systemName: "square.and.pencil")
@@ -4858,6 +5045,9 @@ struct ZhixuPdfReaderView: View {
     @State private var jumpNonce: Int = 0
     @State private var toastMsg: String? = nil
     @State private var shareItem: ZhixuShareItem? = nil
+    @State private var immersiveMode: Bool = false
+    @State private var showQuickToolsSheet: Bool = false
+    @State private var scrubPageValue: Double = 1.0
 
     private var useNightInvert: Bool {
         switch store.appSettings.pdfColorFilterMode {
@@ -4923,30 +5113,74 @@ struct ZhixuPdfReaderView: View {
                             .ignoresSafeArea()
                             .allowsHitTesting(false)
                     }
-                }
 
-                VStack(spacing: 8) {
-                    if let toastMsg {
-                        Text(toastMsg)
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(Color.zhixuLiveGreen)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 7)
-                            .background(Color.zhixuLiveGreenWash, in: Capsule())
-                            .overlay(Capsule().stroke(Color.zhixuLiveGreenBorder, lineWidth: 0.7))
-                            .transition(.opacity.combined(with: .move(edge: .bottom)))
-                    }
-
-                    if pageCount > 0 {
-                        Text("\(currentPage) / \(pageCount)")
-                            .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(Color.zhixuInkPrimary)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 7)
-                            .zhixuLiquidGlass(in: Capsule())
+                    if !immersiveMode && pageCount > 1 {
+                        VStack {
+                            ZhixuReadingProgressBar(
+                                progress: Double(currentPage) / Double(pageCount),
+                                height: 2.5,
+                                trackColor: Color.zhixuPanelBg.opacity(0.6)
+                            )
+                            Spacer()
+                        }
+                        .allowsHitTesting(false)
                     }
                 }
-                .padding(.bottom, 16)
+
+                if immersiveMode {
+                    HStack {
+                        Spacer()
+                        Button {
+                            ZhixuHaptics.selection()
+                            withAnimation(.easeInOut(duration: 0.2)) { immersiveMode = false }
+                        } label: {
+                            Label("\(currentPage)/\(max(pageCount, 1)) · 退出沉浸", systemImage: "eye")
+                                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(Color.zhixuInkPrimary)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .zhixuLiquidGlass(in: Capsule(), interactive: true)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.trailing, 14)
+                    .padding(.bottom, 16)
+                } else {
+                    VStack(spacing: 8) {
+                        if let toastMsg {
+                            Text(toastMsg)
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(Color.zhixuLiveGreen)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 7)
+                                .background(Color.zhixuLiveGreenWash, in: Capsule())
+                                .overlay(Capsule().stroke(Color.zhixuLiveGreenBorder, lineWidth: 0.7))
+                                .transition(.opacity.combined(with: .move(edge: .bottom)))
+                        }
+
+                        if pageCount > 0 {
+                            Button {
+                                ZhixuHaptics.selection()
+                                scrubPageValue = Double(currentPage)
+                                showQuickToolsSheet = true
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "slider.horizontal.3")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(Color.zhixuInkMuted)
+                                    Text("\(currentPage) / \(pageCount)")
+                                        .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                                        .foregroundStyle(Color.zhixuInkPrimary)
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 7)
+                                .zhixuLiquidGlass(in: Capsule(), interactive: true)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.bottom, 16)
+                }
             } else {
                 VStack(spacing: 12) {
                     ProgressView().tint(Color.zhixuCinnabar)
@@ -4959,8 +5193,17 @@ struct ZhixuPdfReaderView: View {
         .navigationTitle(route.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
+        .toolbar(immersiveMode ? .hidden : .visible, for: .navigationBar)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    ZhixuHaptics.selection()
+                    withAnimation(.easeInOut(duration: 0.2)) { immersiveMode = true }
+                } label: {
+                    Image(systemName: "eye.slash")
+                }
+                .accessibilityLabel("沉浸阅读")
+
                 Button {
                     showAnnotationsSheet = true
                 } label: {
@@ -5039,6 +5282,87 @@ struct ZhixuPdfReaderView: View {
             )
             .presentationDetents([.medium, .large])
         }
+        .sheet(isPresented: $showQuickToolsSheet) {
+            NavigationStack {
+                VStack(alignment: .leading, spacing: 16) {
+                    if pageCount > 1 {
+                        let previewPage = Int(scrubPageValue.rounded())
+                        let pct = Int((Double(previewPage) / Double(pageCount) * 100.0).rounded())
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("快速拖动跳页")
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                    .foregroundStyle(Color.zhixuInkPrimary)
+                                Spacer()
+                                Text("第 \(previewPage) / \(pageCount) 页（\(pct)%）")
+                                    .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(Color.zhixuCinnabar)
+                            }
+                            Slider(
+                                value: $scrubPageValue,
+                                in: 1...Double(pageCount),
+                                step: 1
+                            ) { editing in
+                                if !editing {
+                                    jumpTargetPage = Int(scrubPageValue.rounded())
+                                    jumpNonce += 1
+                                }
+                            }
+                            .tint(Color.zhixuCinnabar)
+                            .onChange(of: Int(scrubPageValue.rounded())) { _, _ in
+                                ZhixuHaptics.selection()
+                            }
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("阅读护眼滤镜")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(Color.zhixuInkPrimary)
+                        HStack(spacing: 8) {
+                            ForEach([PdfColorFilterMode.original, .sepia, .night, .followTheme], id: \.self) { mode in
+                                let selected = store.appSettings.pdfColorFilterMode == mode
+                                Button {
+                                    ZhixuHaptics.selection()
+                                    store.bridge.setPdfColorFilterMode(mode: mode)
+                                } label: {
+                                    Text(mode.label)
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(selected ? Color.zhixuCinnabar : Color.zhixuInkPrimary)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 8)
+                                        .background(selected ? Color.zhixuRedWash : Color.zhixuPanelBg, in: RoundedRectangle(cornerRadius: 9))
+                                        .overlay(RoundedRectangle(cornerRadius: 9).stroke(selected ? Color.zhixuRedWashBorder : Color.zhixuHairline, lineWidth: 0.7))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+
+                    Toggle(isOn: Binding(
+                        get: { store.appSettings.keepScreenOn },
+                        set: { store.bridge.setKeepScreenOn(enabled: $0) }
+                    )) {
+                        Label("阅读时保持屏幕常亮", systemImage: "sun.max")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(Color.zhixuInkPrimary)
+                    }
+                    .tint(Color.zhixuCinnabar)
+
+                    Spacer()
+                }
+                .padding(16)
+                .background(Color.zhixuPaperBg.ignoresSafeArea())
+                .navigationTitle("阅读工具")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("完成") { showQuickToolsSheet = false }
+                    }
+                }
+            }
+            .presentationDetents([.height(290)])
+        }
         .sheet(item: $shareItem) { item in
             ZhixuActivityShareSheet(items: item.items)
         }
@@ -5082,6 +5406,7 @@ struct ZhixuPdfReaderView: View {
             rects: payload.rects,
             onSuccess: { created in
                 Task { @MainActor in
+                    ZhixuHaptics.success()
                     self.annotations.append(created)
                     self.showToast("已高亮并同步")
                 }
@@ -5517,6 +5842,11 @@ struct WKWebViewRepresentable: UIViewRepresentable {
     let bridge: ZhixuIosBridge?
     let url: URL?
     let localFilePath: String?
+    var estimatedProgress: Binding<Double>? = nil
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(estimatedProgress: estimatedProgress)
+    }
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
@@ -5527,11 +5857,37 @@ struct WKWebViewRepresentable: UIViewRepresentable {
         }
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.allowsBackForwardNavigationGestures = true
+        context.coordinator.observe(webView)
         loadContent(into: webView)
         return webView
     }
 
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
+    func updateUIView(_ uiView: WKWebView, context: Context) {
+        context.coordinator.estimatedProgress = estimatedProgress
+    }
+
+    final class Coordinator: NSObject {
+        var estimatedProgress: Binding<Double>?
+        private var progressObservation: NSKeyValueObservation?
+
+        init(estimatedProgress: Binding<Double>?) {
+            self.estimatedProgress = estimatedProgress
+        }
+
+        func observe(_ webView: WKWebView) {
+            progressObservation?.invalidate()
+            progressObservation = webView.observe(\.estimatedProgress, options: [.new]) { [weak self] view, _ in
+                let value = view.estimatedProgress
+                Task { @MainActor in
+                    self?.estimatedProgress?.wrappedValue = value
+                }
+            }
+        }
+
+        deinit {
+            progressObservation?.invalidate()
+        }
+    }
 
     private func loadContent(into webView: WKWebView) {
         if let localFilePath {
@@ -5576,10 +5932,26 @@ struct ZhixuWebPreviewView: View {
     var keepScreenOn: Bool = false
     @Environment(\.dismiss) private var dismiss
     @State private var shareItem: ZhixuShareItem? = nil
+    @State private var loadProgress: Double = 0.0
 
     var body: some View {
         NavigationStack {
-            WKWebViewRepresentable(bridge: bridge, url: URL(string: route.url), localFilePath: nil)
+            ZStack(alignment: .top) {
+                WKWebViewRepresentable(
+                    bridge: bridge,
+                    url: URL(string: route.url),
+                    localFilePath: nil,
+                    estimatedProgress: $loadProgress
+                )
+                if loadProgress > 0.0 && loadProgress < 1.0 {
+                    ZhixuReadingProgressBar(
+                        progress: loadProgress,
+                        height: 2.5,
+                        trackColor: .clear
+                    )
+                    .allowsHitTesting(false)
+                }
+            }
                 .navigationTitle(route.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -5724,7 +6096,8 @@ struct ZhixuSpeakerView: View {
     @State private var showSettingsSheet: Bool = false
     @State private var htmlScrollTopNonce: Int = 0
     @State private var cachedHtmlPath: String = ""
-    @State private var cachedRawHtml: String = ""
+    @State private var cachedPreparedHtml: String = ""
+    @State private var cachedPreparedKey: String = ""
 
     private func formatShortTag(_ format: String?) -> String {
         switch format?.lowercased() {
@@ -5812,9 +6185,13 @@ struct ZhixuSpeakerView: View {
                         let (statusText, statusColor) = syncBadgeInfo(state)
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
-                                Circle()
-                                    .fill(statusColor)
-                                    .frame(width: 7, height: 7)
+                                if state.syncBadgeMode == .live {
+                                    ZhixuLivePulseDot(color: statusColor, size: 7)
+                                } else {
+                                    Circle()
+                                        .fill(statusColor)
+                                        .frame(width: 7, height: 7)
+                                }
                                 Text(statusText)
                                     .font(.system(size: 12, weight: .bold))
                                     .foregroundStyle(statusColor)
@@ -5940,6 +6317,7 @@ struct ZhixuSpeakerView: View {
 
                     if state.showReturnFab {
                         Button {
+                            ZhixuHaptics.selection()
                             sessionBridge?.controller.resumeFollowingDesktop()
                         } label: {
                             Label("回到电脑第 \(state.desktopSlideIndex + 1) 页", systemImage: "arrow.uturn.backward")
@@ -5967,7 +6345,13 @@ struct ZhixuSpeakerView: View {
 
             // 5. Bottom Prev / Dual Page Counter / Next Bar
             if let state = speakerState, !(state.isHtmlMode && state.isEffectivelyIndependent) {
-                Divider().overlay(Color.zhixuHairline)
+                let isIndepPdf = state.isPdfMode && state.isEffectivelyIndependent
+                let curIdx = isIndepPdf ? Int(state.documentPage) - 1 : Int(state.localSlideIndex)
+                let totCnt = isIndepPdf ? max(Int(state.selectedSource?.pages?.intValue ?? 1), 1) : max(Int(state.totalSlides), 1)
+                ZhixuReadingProgressBar(
+                    progress: Double(curIdx + 1) / Double(totCnt),
+                    height: 2
+                )
                 speakerBottomBar(state: state)
             }
         }
@@ -5999,9 +6383,23 @@ struct ZhixuSpeakerView: View {
             stateStream = sb.observeState { next in
                 Task { @MainActor in
                     self.speakerState = next
-                    if let path = next.localHtmlPath, !path.isEmpty, path != self.cachedHtmlPath {
-                        self.cachedHtmlPath = path
-                        self.cachedRawHtml = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+                    if let path = next.localHtmlPath, !path.isEmpty {
+                        let isDarkNow = self.colorScheme == .dark
+                        let key = "\(path)_\(isDarkNow)"
+                        if key != self.cachedPreparedKey {
+                            self.cachedHtmlPath = path
+                            self.cachedPreparedKey = key
+                            let bridgeRef = self.bridge
+                            Task.detached(priority: .userInitiated) {
+                                let raw = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+                                let prepared = raw.isEmpty ? "" : bridgeRef.prepareSpeakerHtml(rawHtml: raw, isDark: isDarkNow)
+                                await MainActor.run {
+                                    if self.cachedPreparedKey == key {
+                                        self.cachedPreparedHtml = prepared
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -6064,7 +6462,7 @@ struct ZhixuSpeakerView: View {
                 }
                 .padding(24)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if state.localHtmlPath == nil || cachedRawHtml.isEmpty {
+            } else if state.localHtmlPath == nil || cachedPreparedHtml.isEmpty {
                 VStack {
                     Spacer()
                     ProgressView().tint(Color.zhixuCinnabar)
@@ -6073,17 +6471,30 @@ struct ZhixuSpeakerView: View {
                 .frame(maxWidth: .infinity)
             } else {
                 let isDark = colorScheme == .dark
-                let prepared = bridge.prepareSpeakerHtml(rawHtml: cachedRawHtml, isDark: isDark)
+                let docKey = "\(cachedHtmlPath)_\(isDark)"
                 SpeakerHtmlWebViewRepresentable(
                     bridge: bridge,
-                    preparedHtml: prepared,
-                    docKey: "\(cachedHtmlPath)_\(isDark)",
+                    preparedHtml: cachedPreparedHtml,
+                    docKey: docKey,
                     isDark: isDark,
                     fontSp: fontSp,
                     activeAnchor: state.isEffectivelyIndependent ? nil : state.activeHtmlAnchor,
                     jumpNonce: Int(state.htmlJumpNonce),
                     scrollTopNonce: htmlScrollTopNonce
                 )
+                .task(id: docKey) {
+                    guard cachedPreparedKey != docKey, !cachedHtmlPath.isEmpty else { return }
+                    cachedPreparedKey = docKey
+                    let path = cachedHtmlPath
+                    let bridgeRef = bridge
+                    let prepared = await Task.detached(priority: .userInitiated) {
+                        let raw = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+                        return raw.isEmpty ? "" : bridgeRef.prepareSpeakerHtml(rawHtml: raw, isDark: isDark)
+                    }.value
+                    if cachedPreparedKey == docKey {
+                        cachedPreparedHtml = prepared
+                    }
+                }
             }
         } else if state.isPdfMode {
             if let err = state.pdfLoadError, state.localPdfPath == nil {
@@ -6166,6 +6577,7 @@ struct ZhixuSpeakerView: View {
 
         return HStack {
             Button {
+                ZhixuHaptics.selection()
                 sessionBridge?.controller.movePage(delta: -1)
             } label: {
                 HStack(spacing: 4) {
@@ -6204,6 +6616,7 @@ struct ZhixuSpeakerView: View {
             Spacer()
 
             Button {
+                ZhixuHaptics.selection()
                 sessionBridge?.controller.movePage(delta: 1)
             } label: {
                 HStack(spacing: 4) {

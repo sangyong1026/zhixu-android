@@ -7,6 +7,7 @@ import io.ktor.http.Cookie
 import io.ktor.http.Url
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -172,6 +174,8 @@ private class IosPersistedCookieStorage(
         }
     }
 
+    fun hasSavedSessionCookie(): Boolean = cookies.isNotEmpty()
+
     override fun close() {}
 
     companion object {
@@ -189,6 +193,13 @@ data class IosCookieSnapshot(
 class ZhixuIosGateway : ZhixuGateway {
     private val defaults = NSUserDefaults.standardUserDefaults
     private val sseScope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, _ -> })
+    private val snapshotJson = Json { ignoreUnknownKeys = true }
+    private val overviewMutex = Mutex()
+    private var cachedOverview: ReadingOverviewResponse? = null
+    private var cachedOverviewAtMs: Long = 0L
+    private var inFlightOverview: CompletableDeferred<ReadingOverviewResponse>? = null
+    private val offlineIndexMutex = Mutex()
+    private var offlinePaperIds: MutableSet<String>? = null
 
     private var cachedBaseUrl: String = defaults.stringForKey(KEY_BASE_URL)
         ?.takeIf { it.isNotBlank() && it != "https://www.sangyong.site" }
@@ -329,6 +340,48 @@ class ZhixuIosGateway : ZhixuGateway {
     private fun safeId(raw: String): String =
         raw.replace(Regex("[^A-Za-z0-9._-]"), "_").take(48).ifBlank { "item" }
 
+    private fun overviewSnapshotPath(): String = "${cachesSubdir("snapshots")}/reading_overview.json"
+
+    private fun readBytesFromPath(path: String): ByteArray? {
+        val data = NSData.dataWithContentsOfFile(path) ?: return null
+        val len = data.length.toInt()
+        if (len <= 0) return ByteArray(0)
+        return ByteArray(len).also { out ->
+            out.usePinned { pinned ->
+                memcpy(pinned.addressOf(0), data.bytes, data.length)
+            }
+        }
+    }
+
+    private suspend fun invalidateOverviewCache() {
+        overviewMutex.withLock {
+            cachedOverview = null
+            cachedOverviewAtMs = 0L
+        }
+    }
+
+    private suspend fun ensureOfflineIndexLoaded(): MutableSet<String> = offlineIndexMutex.withLock {
+        offlinePaperIds?.let { return@withLock it }
+        val set = mutableSetOf<String>()
+        val fm = NSFileManager.defaultManager
+        val dir = cachesSubdir("offline_papers")
+        val entries = fm.contentsOfDirectoryAtPath(dir, error = null)
+        if (entries != null) {
+            for (raw in entries) {
+                val fileName = raw as? String ?: continue
+                if (!fileName.endsWith(".pdf")) continue
+                if (fileExistsAndNonEmpty("$dir/$fileName")) {
+                    set.add(fileName.removeSuffix(".pdf"))
+                }
+            }
+        }
+        offlinePaperIds = set
+        set
+    }
+
+    fun hasCachedSession(): Boolean =
+        cookieStorage.hasSavedSessionCookie() && !defaults.stringForKey(KEY_USERNAME).isNullOrBlank()
+
     override suspend fun getSavedBaseUrl(): String = cachedBaseUrl
     override suspend fun getSavedUsername(): String? = defaults.stringForKey(KEY_USERNAME)?.takeIf { it.isNotBlank() }
     override suspend fun getSavedRole(): String? = defaults.stringForKey(KEY_ROLE)?.takeIf { it.isNotBlank() }
@@ -375,6 +428,8 @@ class ZhixuIosGateway : ZhixuGateway {
         runCatching { client.logout() }
         cookieStorage.clearAll()
         cachedCsrf = ""
+        invalidateOverviewCache()
+        NSFileManager.defaultManager.removeItemAtPath(overviewSnapshotPath(), error = null)
         defaults.removeObjectForKey(KEY_CSRF)
         defaults.removeObjectForKey(KEY_USERNAME)
         defaults.removeObjectForKey(KEY_ROLE)
@@ -471,31 +526,108 @@ class ZhixuIosGateway : ZhixuGateway {
     private fun paperOfflinePath(paperId: String): String =
         "${cachesSubdir("offline_papers")}/${safeId(paperId)}.pdf"
 
-    override suspend fun getReadingOverview(): ReadingOverviewResponse = client.getReadingOverview()
+    override suspend fun getCachedReadingOverview(): ReadingOverviewResponse? {
+        overviewMutex.withLock {
+            cachedOverview?.let { return it }
+        }
+        val decoded = withContext(Dispatchers.Default) {
+            val bytes = readBytesFromPath(overviewSnapshotPath()) ?: return@withContext null
+            if (bytes.isEmpty()) return@withContext null
+            runCatching { snapshotJson.decodeFromString<ReadingOverviewResponse>(bytes.decodeToString()) }.getOrNull()
+        } ?: return null
+        overviewMutex.withLock {
+            if (cachedOverview == null) {
+                cachedOverview = decoded
+            }
+        }
+        return decoded
+    }
+
+    override suspend fun getReadingOverview(): ReadingOverviewResponse {
+        val now = currentEpochMillis()
+        var owner: CompletableDeferred<ReadingOverviewResponse>? = null
+        val waitTarget: CompletableDeferred<ReadingOverviewResponse> = overviewMutex.withLock {
+            val fresh = cachedOverview
+            if (fresh != null && (now - cachedOverviewAtMs) < 5_000L) {
+                return fresh
+            }
+            val existing = inFlightOverview
+            if (existing != null) {
+                existing
+            } else {
+                CompletableDeferred<ReadingOverviewResponse>().also {
+                    inFlightOverview = it
+                    owner = it
+                }
+            }
+        }
+        if (owner == null) {
+            return waitTarget.await()
+        }
+        try {
+            val fetched = client.getReadingOverview()
+            overviewMutex.withLock {
+                cachedOverview = fetched
+                cachedOverviewAtMs = currentEpochMillis()
+                inFlightOverview = null
+            }
+            sseScope.launch {
+                runCatching {
+                    val encoded = snapshotJson.encodeToString(fetched).encodeToByteArray()
+                    writeBytesToPath(overviewSnapshotPath(), encoded)
+                }
+            }
+            owner!!.complete(fetched)
+            return fetched
+        } catch (t: Throwable) {
+            overviewMutex.withLock {
+                inFlightOverview = null
+            }
+            owner!!.completeExceptionally(t)
+            throw t
+        }
+    }
 
     override suspend fun isPaperOffline(paperId: String): Boolean =
-        fileExistsAndNonEmpty(paperOfflinePath(paperId))
+        safeId(paperId) in ensureOfflineIndexLoaded()
 
     override suspend fun cachePaperOfflinePath(paperId: String, fileUrl: String): String {
         val dest = paperOfflinePath(paperId)
-        if (fileExistsAndNonEmpty(dest)) return dest
+        val key = safeId(paperId)
+        if (fileExistsAndNonEmpty(dest)) {
+            ensureOfflineIndexLoaded()
+            offlineIndexMutex.withLock { offlinePaperIds?.add(key) }
+            return dest
+        }
         val bytes = client.downloadBytes(fileUrl)
         writeBytesToPath(dest, bytes)
+        ensureOfflineIndexLoaded()
+        offlineIndexMutex.withLock { offlinePaperIds?.add(key) }
         return dest
     }
 
     override suspend fun removePaperOffline(paperId: String) {
         NSFileManager.defaultManager.removeItemAtPath(paperOfflinePath(paperId), error = null)
+        offlineIndexMutex.withLock { offlinePaperIds?.remove(safeId(paperId)) }
     }
 
-    override suspend fun createCategory(name: String): CategoryDto =
-        client.createCategory(CreateCategoryRequest(name = name.trim()))
+    override suspend fun createCategory(name: String): CategoryDto {
+        val created = client.createCategory(CreateCategoryRequest(name = name.trim()))
+        invalidateOverviewCache()
+        return created
+    }
 
-    override suspend fun deleteCategory(categoryId: String): DeleteCategoryResponse =
-        client.deleteCategory(categoryId)
+    override suspend fun deleteCategory(categoryId: String): DeleteCategoryResponse {
+        val res = client.deleteCategory(categoryId)
+        invalidateOverviewCache()
+        return res
+    }
 
-    override suspend fun reorderCategories(ids: List<String>, previous: List<String>): OkResponse =
-        client.reorderCategories(ReorderCategoriesRequest(ids = ids, previous = previous))
+    override suspend fun reorderCategories(ids: List<String>, previous: List<String>): OkResponse {
+        val res = client.reorderCategories(ReorderCategoriesRequest(ids = ids, previous = previous))
+        invalidateOverviewCache()
+        return res
+    }
 
     override suspend fun classifyPaper(paperId: String, categoryId: String?, title: String?): OkResponse {
         val body = buildJsonObject {
@@ -505,12 +637,15 @@ class ZhixuIosGateway : ZhixuGateway {
                 put("title", JsonPrimitive(title.trim().take(200)))
             }
         }
-        return client.classifyLiteratureRaw(body)
+        val res = client.classifyLiteratureRaw(body)
+        invalidateOverviewCache()
+        return res
     }
 
     override suspend fun deletePaper(paperId: String): OkResponse {
         val res = client.deletePaper(paperId)
         removePaperOffline(paperId)
+        invalidateOverviewCache()
         return res
     }
 
@@ -951,8 +1086,16 @@ class ZhixuIosGateway : ZhixuGateway {
 
     fun deleteCachedPaths(paths: List<String>) {
         val fm = NSFileManager.defaultManager
+        val offlineDir = cachesSubdir("offline_papers")
+        var invalidatedOffline = false
         for (p in paths) {
+            if (p.startsWith(offlineDir)) invalidatedOffline = true
             fm.removeItemAtPath(p, error = null)
+        }
+        if (invalidatedOffline) {
+            sseScope.launch {
+                offlineIndexMutex.withLock { offlinePaperIds = null }
+            }
         }
     }
 
@@ -978,6 +1121,11 @@ class ZhixuIosGateway : ZhixuGateway {
             for (rawEntry in entries) {
                 val name = rawEntry as? String ?: continue
                 fm.removeItemAtPath("$dir/$name", error = null)
+            }
+        }
+        if ("offline_papers" in subdirs) {
+            sseScope.launch {
+                offlineIndexMutex.withLock { offlinePaperIds = mutableSetOf() }
             }
         }
     }

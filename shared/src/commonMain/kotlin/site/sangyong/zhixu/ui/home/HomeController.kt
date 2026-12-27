@@ -50,7 +50,7 @@ class HomeController(
         }
     }
 
-    private fun hydrateFromCache() {
+    fun hydrateFromCache() {
         scope.launch {
             val cached = runCatching { repo.getCachedReadingOverview() }.getOrNull() ?: return@launch
             if (_uiState.value.continueReadingPaper != null || _uiState.value.recentPapers.isNotEmpty()) return@launch

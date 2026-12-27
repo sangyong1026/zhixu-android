@@ -106,13 +106,18 @@ struct ZhixuPillBadge: View {
     var background: Color = .zhixuPanelBg
     var foreground: Color = .zhixuInkMuted
     var dotColor: Color? = nil
+    var pulseDot: Bool = false
 
     var body: some View {
         HStack(spacing: 5) {
             if let dotColor {
-                Circle()
-                    .fill(dotColor)
-                    .frame(width: 6, height: 6)
+                if pulseDot {
+                    ZhixuLivePulseDot(color: dotColor, size: 6)
+                } else {
+                    Circle()
+                        .fill(dotColor)
+                        .frame(width: 6, height: 6)
+                }
             }
             Text(label)
                 .font(.system(size: 11.5, weight: .semibold))
@@ -122,6 +127,175 @@ struct ZhixuPillBadge: View {
         .padding(.horizontal, 9)
         .padding(.vertical, 4)
         .background(background, in: Capsule())
+    }
+}
+
+enum ZhixuHaptics {
+    static func selection() {
+        UISelectionFeedbackGenerator().selectionChanged()
+    }
+    static func light() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+    static func medium() {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+    }
+    static func success() {
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+    }
+}
+
+struct ZhixuLivePulseDot: View {
+    let color: Color
+    var size: CGFloat = 7
+    @State private var dimmed = false
+
+    var body: some View {
+        Circle()
+            .fill(color)
+            .frame(width: size, height: size)
+            .opacity(dimmed ? 0.35 : 1.0)
+            .onAppear {
+                withAnimation(.easeInOut(duration: 1.0).repeatForever(autoreverses: true)) {
+                    dimmed = true
+                }
+            }
+    }
+}
+
+struct ZhixuReadingProgressBar: View {
+    let progress: Double
+    var height: CGFloat = 3
+    var trackColor: Color = .zhixuPanelBg
+    var fillColor: Color = .zhixuCinnabar
+
+    var body: some View {
+        let clamped = min(max(progress, 0), 1)
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(trackColor)
+                if clamped > 0 {
+                    Capsule()
+                        .fill(fillColor)
+                        .frame(width: max(geo.size.width * clamped, height))
+                        .animation(.easeOut(duration: 0.25), value: clamped)
+                }
+            }
+        }
+        .frame(height: height)
+    }
+}
+
+struct ZhixuCardButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.985 : 1.0)
+            .animation(.spring(response: 0.24, dampingFraction: 0.8), value: configuration.isPressed)
+    }
+}
+
+private struct ZhixuSkeletonRect: View {
+    let width: CGFloat?
+    let height: CGFloat
+    var cornerRadius: CGFloat = 8
+    let pulse: Bool
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .fill(Color.zhixuPanelBg)
+            .frame(maxWidth: width == nil ? .infinity : width, minHeight: height, maxHeight: height)
+            .opacity(pulse ? 0.55 : 0.95)
+    }
+}
+
+struct ZhixuHomeSkeletonView: View {
+    @State private var pulse = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ZhixuEditorialCard {
+                VStack(alignment: .leading, spacing: 12) {
+                    ZhixuSkeletonRect(width: 96, height: 14, cornerRadius: 7, pulse: pulse)
+                    HStack(spacing: 12) {
+                        ZhixuSkeletonRect(width: 62, height: 88, cornerRadius: 10, pulse: pulse)
+                        VStack(alignment: .leading, spacing: 8) {
+                            ZhixuSkeletonRect(width: nil, height: 16, pulse: pulse)
+                            ZhixuSkeletonRect(width: 150, height: 14, pulse: pulse)
+                            ZhixuSkeletonRect(width: 90, height: 18, cornerRadius: 6, pulse: pulse)
+                        }
+                    }
+                }
+            }
+            ZhixuEditorialCard {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(0..<3, id: \.self) { _ in
+                        VStack(alignment: .leading, spacing: 6) {
+                            ZhixuSkeletonRect(width: nil, height: 14, pulse: pulse)
+                            ZhixuSkeletonRect(width: 140, height: 11, pulse: pulse)
+                        }
+                    }
+                }
+            }
+        }
+        .onAppear {
+            withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
+                pulse = true
+            }
+        }
+    }
+}
+
+struct ZhixuLibrarySkeletonView: View {
+    @State private var pulse = false
+
+    var body: some View {
+        VStack(spacing: 12) {
+            ForEach(0..<5, id: \.self) { _ in
+                ZhixuEditorialCard {
+                    HStack(spacing: 12) {
+                        ZhixuSkeletonRect(width: 44, height: 62, cornerRadius: 8, pulse: pulse)
+                        VStack(alignment: .leading, spacing: 7) {
+                            ZhixuSkeletonRect(width: nil, height: 15, pulse: pulse)
+                            ZhixuSkeletonRect(width: 130, height: 12, pulse: pulse)
+                            ZhixuSkeletonRect(width: nil, height: 3, cornerRadius: 2, pulse: pulse)
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+        }
+        .onAppear {
+            withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
+                pulse = true
+            }
+        }
+    }
+}
+
+struct ZhixuPresentationsSkeletonView: View {
+    @State private var pulse = false
+
+    var body: some View {
+        VStack(spacing: 14) {
+            ForEach(0..<3, id: \.self) { _ in
+                ZhixuEditorialCard {
+                    VStack(alignment: .leading, spacing: 10) {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(Color.zhixuPanelBg)
+                            .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                            .opacity(pulse ? 0.55 : 0.95)
+                        ZhixuSkeletonRect(width: nil, height: 16, pulse: pulse)
+                        ZhixuSkeletonRect(width: 120, height: 12, pulse: pulse)
+                    }
+                }
+            }
+        }
+        .onAppear {
+            withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
+                pulse = true
+            }
+        }
     }
 }
 
@@ -251,7 +425,8 @@ private final class ZhixuMemoryImageCache {
     }
 
     func set(_ image: UIImage, for key: String) {
-        cache.setObject(image, forKey: key as NSString)
+        let cost = image.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
+        cache.setObject(image, forKey: key as NSString, cost: cost)
     }
 }
 
@@ -296,11 +471,12 @@ struct ZhixuAuthImage<Placeholder: View>: View {
             rawUrl: trimmed,
             onSuccess: { path in
                 DispatchQueue.global(qos: .userInitiated).async {
-                    guard let uiImg = UIImage(contentsOfFile: path) else { return }
-                    ZhixuMemoryImageCache.shared.set(uiImg, for: trimmed)
+                    guard let rawImg = UIImage(contentsOfFile: path) else { return }
+                    let decoded = rawImg.preparingForDisplay() ?? rawImg
+                    ZhixuMemoryImageCache.shared.set(decoded, for: trimmed)
                     DispatchQueue.main.async {
                         if self.loadedKey == trimmed {
-                            self.loadedImage = uiImg
+                            self.loadedImage = decoded
                         }
                     }
                 }

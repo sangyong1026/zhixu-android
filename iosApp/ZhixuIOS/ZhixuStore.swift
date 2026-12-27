@@ -35,6 +35,9 @@ final class ZhixuStore: ObservableObject {
         allPapers: [],
         selectedCategoryId: nil,
         searchQuery: "",
+        onlyOffline: false,
+        onlyBookmarked: false,
+        sortMode: .recentRead,
         downloadingPaperIds: [],
         notice: nil,
         error: nil
@@ -121,16 +124,26 @@ final class ZhixuStore: ObservableObject {
         streams.append(b.observeAccountState { [weak self] value in
             Task { @MainActor in self?.accountState = value }
         })
-        streams.append(b.observeAgentState { [weak self] value in
+        streams.append(b.observeAgentChromeState { [weak self] value in
             Task { @MainActor in self?.agentState = value }
         })
         streams.append(b.observePresentationsState { [weak self] value in
             Task { @MainActor in self?.presentationsState = value }
         })
 
-        b.checkSessionAsync { [weak self] authenticated in
+        let hasCached = b.hasCachedSession()
+        if hasCached {
+            self.authState = true
+            b.hydrateCachedHomeAndLibrary()
+        }
+        b.verifySessionAsync { [weak self] result in
             Task { @MainActor in
-                self?.authState = authenticated.boolValue
+                guard let self else { return }
+                if let boolResult = result?.boolValue {
+                    self.authState = boolResult
+                } else if !hasCached {
+                    self.authState = false
+                }
             }
         }
     }

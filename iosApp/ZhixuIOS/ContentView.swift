@@ -35,13 +35,20 @@ struct ContentView: View {
             store.applyWindowInterfaceStyle()
         }
         .onChange(of: selectedTab) { _, next in
+            ZhixuHaptics.selection()
             let isAgentVisible = (next == .agent && activeSpeaker == nil)
             store.bridge.agentCoordinator.setAgentScreenVisible(visible: isAgentVisible)
-            if isAgentVisible {
-                store.bridge.agentCoordinator.bootstrapIfNeeded(forceSessionRefresh: false)
-            }
-            if next == .presentations && store.presentationsState.items.isEmpty {
-                store.bridge.refreshPresentations(initial: true)
+            switch next {
+            case .home:
+                store.bridge.homeController.refreshIfStale(minIntervalMs: 10_000)
+            case .library:
+                store.bridge.libraryController.refreshIfStale(minIntervalMs: 10_000)
+            case .presentations:
+                store.bridge.refreshPresentationsIfStale(minIntervalMs: 10_000)
+            case .agent:
+                if isAgentVisible {
+                    store.bridge.agentCoordinator.bootstrapIfNeeded(forceSessionRefresh: false)
+                }
             }
         }
         .fullScreenCover(item: $activeSpeaker) { route in

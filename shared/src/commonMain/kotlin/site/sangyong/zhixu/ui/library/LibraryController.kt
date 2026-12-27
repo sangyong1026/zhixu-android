@@ -91,7 +91,7 @@ class LibraryController(
         }
     }
 
-    private fun hydrateFromCache() {
+    fun hydrateFromCache() {
         scope.launch {
             val cached = runCatching { repo.getCachedReadingOverview() }.getOrNull() ?: return@launch
             if (_uiState.value.allPapers.isNotEmpty()) return@launch

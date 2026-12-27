@@ -6,10 +6,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import site.sangyong.zhixu.core.util.currentEpochMillis
 import site.sangyong.zhixu.data.model.ActiveSpeakerSession
 import site.sangyong.zhixu.data.model.MaterialAttachmentDto
 import site.sangyong.zhixu.data.model.PaperAnnotationDto
@@ -162,18 +166,40 @@ class ZhixuIosBridge {
 
     private val _presentationsState = MutableStateFlow(IosPresentationsState())
     val presentationsState: StateFlow<IosPresentationsState> = _presentationsState.asStateFlow()
+    private var lastPresentationsRefreshMs: Long = 0L
 
-    fun checkSessionAsync(onResult: (Boolean) -> Unit) {
+    fun hasCachedSession(): Boolean = gateway.hasCachedSession()
+
+    fun hydrateCachedHomeAndLibrary() {
+        homeController.hydrateFromCache()
+        libraryController.hydrateFromCache()
+    }
+
+    fun refreshPresentationsIfStale(minIntervalMs: Long = 10_000L) {
+        val now = currentEpochMillis()
+        if (lastPresentationsRefreshMs > 0L && (now - lastPresentationsRefreshMs) < minIntervalMs) {
+            return
+        }
+        refreshPresentations(initial = _presentationsState.value.items.isEmpty())
+    }
+
+    fun verifySessionAsync(onResult: (Boolean?) -> Unit) {
         mainScope.launch {
-            val ok = runCatching { gateway.checkSession().authenticated }.getOrDefault(false)
-            if (ok) {
-                homeController.refresh(initial = true)
-                libraryController.refresh(initial = true)
+            val authed = runCatching { gateway.checkSession().authenticated }.getOrNull()
+            if (authed == true) {
+                homeController.refresh(initial = false)
+                libraryController.refresh(initial = false)
                 accountController.refresh()
-                refreshPresentations(initial = true)
+                refreshPresentations(initial = _presentationsState.value.items.isEmpty())
                 agentCoordinator.bootstrapIfNeeded(forceSessionRefresh = false)
             }
-            onResult(ok)
+            onResult(authed)
+        }
+    }
+
+    fun checkSessionAsync(onResult: (Boolean) -> Unit) {
+        verifySessionAsync { authed ->
+            onResult(authed == true)
         }
     }
 
@@ -278,6 +304,7 @@ class ZhixuIosBridge {
                 }
                 cards.sortedByDescending { it.liveSession != null } to (studio != null)
             }.onSuccess { (cards, canImport) ->
+                lastPresentationsRefreshMs = currentEpochMillis()
                 _presentationsState.value = IosPresentationsState(
                     isLoading = false,
                     isRefreshing = false,
@@ -590,6 +617,22 @@ class ZhixuIosBridge {
     fun observeAgentState(onChange: (AgentUiState) -> Unit): CancellableStream =
         observeFlow(mainScope, agentCoordinator.uiState, onChange)
 
+    fun observeAgentChromeState(onChange: (AgentUiState) -> Unit): CancellableStream =
+        observeFlowAny(
+            mainScope,
+            agentCoordinator.uiState
+                .map {
+                    it.copy(
+                        composerText = "",
+                        streamingReply = "",
+                        liveSurfaces = emptyMap(),
+                        liveSurfaceStatuses = emptyMap()
+                    )
+                }
+                .distinctUntilChanged(),
+            onChange
+        )
+
     fun observePresentationsState(onChange: (IosPresentationsState) -> Unit): CancellableStream =
         observeFlow(mainScope, presentationsState, onChange)
 
@@ -773,6 +816,12 @@ class ZhixuIosBridge {
 private fun <T> observeFlow(
     scope: CoroutineScope,
     flow: StateFlow<T>,
+    onChange: (T) -> Unit
+): CancellableStream = observeFlowAny(scope, flow, onChange)
+
+private fun <T> observeFlowAny(
+    scope: CoroutineScope,
+    flow: Flow<T>,
     onChange: (T) -> Unit
 ): CancellableStream {
     val job = scope.launch {
