@@ -81,6 +81,7 @@ interface ZhixuGateway {
     suspend fun ensureSpeakerHtmlCachedPath(source: SpeakerSource, revision: Int): String
 
     // Home & Library
+    suspend fun getCachedReadingOverview(): ReadingOverviewResponse? = null
     suspend fun getReadingOverview(): ReadingOverviewResponse
     suspend fun isPaperOffline(paperId: String): Boolean
     suspend fun cachePaperOfflinePath(paperId: String, fileUrl: String): String

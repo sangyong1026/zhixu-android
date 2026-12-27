@@ -58,10 +58,21 @@ class PushSyncManager(
     @Volatile
     var activeSpeakerSid: String? = null
 
+    @Volatile
+    private var cachedNotifySpeakerLive: Boolean = true
+
+    init {
+        scope.launch {
+            repo.prefs.appSettingsFlow.collect { s ->
+                cachedNotifySpeakerLive = s.notifySpeakerLive
+            }
+        }
+    }
+
     fun syncRegistrationIfAuthenticated() {
         scope.launch {
             syncMutex.withLock {
-                val username = runCatching { repo.prefs.getUsername() }.getOrNull()
+                val username = runCatching { repo.currentUsername() }.getOrNull()
                 if (username.isNullOrBlank()) return@withLock
 
                 val fetchedToken = fetchFcmTokenOrNull()
@@ -160,10 +171,10 @@ class PushSyncManager(
     fun startForegroundSpeakerWatcher() {
         if (speakerWatcherJob?.isActive == true) return
         speakerWatcherJob = scope.launch {
+            delay(4_000L)
             while (isActive && isAppInForeground) {
-                val username = runCatching { repo.prefs.getUsername() }.getOrNull()
-                val settings = runCatching { repo.prefs.getAppSettings() }.getOrNull()
-                if (!username.isNullOrBlank() && settings?.notifySpeakerLive == true) {
+                val username = runCatching { repo.currentUsername() }.getOrNull()
+                if (!username.isNullOrBlank() && cachedNotifySpeakerLive) {
                     val sessions = runCatching { repo.getActiveSpeakerSessions() }.getOrNull()
                     if (sessions != null) {
                         val liveIds = sessions.map { it.id }.toSet()
@@ -185,7 +196,7 @@ class PushSyncManager(
                         }
                     }
                 }
-                delay(6000L)
+                delay(12_000L)
             }
         }
     }

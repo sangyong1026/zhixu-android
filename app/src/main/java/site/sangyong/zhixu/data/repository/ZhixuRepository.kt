@@ -221,7 +221,7 @@ class ZhixuRepository(
         }
     }
 
-    suspend fun getCachedReadingOverview(): ReadingOverviewResponse? {
+    override suspend fun getCachedReadingOverview(): ReadingOverviewResponse? {
         readingCache?.value?.let { return it }
         return withContext(Dispatchers.IO) {
             readSnapshot<ReadingOverviewResponse>("reading")?.also {

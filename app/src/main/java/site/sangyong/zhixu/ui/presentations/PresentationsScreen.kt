@@ -310,7 +310,7 @@ fun PresentationsScreen(
                         }
                     }
 
-                    items(state.items, key = { "${it.kind}:${it.id}" }) { item ->
+                    items(state.items, key = { "${it.kind}:${it.id}" }, contentType = { "presentation_card" }) { item ->
                         val isBusy = state.busyItemId == item.id
                         val preferInstant = previewMode == DeckPreviewMode.INSTANT_WEB && item.supportsInstantWebPreview
                         val cardAction: (() -> Unit)? = when {

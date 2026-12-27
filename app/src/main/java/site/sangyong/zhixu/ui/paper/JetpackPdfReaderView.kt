@@ -44,6 +44,9 @@ import androidx.pdf.view.PdfView
 import androidx.pdf.view.TextSelection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import site.sangyong.zhixu.core.theme.ZhixuColors
@@ -131,6 +134,9 @@ fun JetpackNativePdfView(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val pdfLoader = remember(context.applicationContext) {
+        SandboxedPdfLoader(context.applicationContext, Dispatchers.IO)
+    }
 
     var pdfDocument by remember(pdfPath) { mutableStateOf<PdfDocument?>(null) }
     var pdfViewRef by remember { mutableStateOf<PdfView?>(null) }
@@ -162,9 +168,8 @@ fun JetpackNativePdfView(
             val pdfUri = runCatching {
                 FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
             }.getOrElse { Uri.fromFile(file) }
-            val loader = SandboxedPdfLoader(context.applicationContext, Dispatchers.IO)
             val doc = withTimeoutOrNull(5_000L) {
-                loader.openDocument(pdfUri, null)
+                pdfLoader.openDocument(pdfUri, null)
             }
             if (doc != null) {
                 programmaticSuppressUntilMs[0] = SystemClock.uptimeMillis() + 650L
@@ -203,11 +208,17 @@ fun JetpackNativePdfView(
                 add(s0)
             }
         }
-        neededPages0.forEach { p0 ->
-            if (!pageSizes.containsKey(p0)) {
-                runCatching { doc.getPageInfo(p0) }.getOrNull()?.let { info ->
-                    pageSizes[p0] = info.width to info.height
-                }
+        val missingPages = neededPages0.filterNot { pageSizes.containsKey(it) }
+        if (missingPages.isNotEmpty()) {
+            val fetched = coroutineScope {
+                missingPages.map { p0 ->
+                    async(Dispatchers.IO) {
+                        p0 to runCatching { doc.getPageInfo(p0) }.getOrNull()?.let { it.width to it.height }
+                    }
+                }.awaitAll()
+            }
+            fetched.forEach { (p0, size) ->
+                if (size != null) pageSizes[p0] = size
             }
         }
         val view = pdfViewRef ?: return@LaunchedEffect

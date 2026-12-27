@@ -1,10 +1,13 @@
 package site.sangyong.zhixu.ui.library
 
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import site.sangyong.zhixu.core.util.currentEpochMillis
 import site.sangyong.zhixu.data.model.CategoryDto
 import site.sangyong.zhixu.data.model.PaperDto
@@ -49,7 +52,8 @@ data class LibraryUiState(
 class LibraryController(
     private val repo: ZhixuGateway,
     private val scope: CoroutineScope,
-    autoRefresh: Boolean = true
+    autoRefresh: Boolean = true,
+    private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default
 ) {
     private val _uiState = MutableStateFlow(LibraryUiState())
     val uiState: StateFlow<LibraryUiState> = _uiState.asStateFlow()
@@ -58,7 +62,34 @@ class LibraryController(
 
     init {
         if (autoRefresh) {
+            hydrateFromCache()
             refresh(initial = true)
+        }
+    }
+
+    private fun hydrateFromCache() {
+        scope.launch {
+            val cached = runCatching { repo.getCachedReadingOverview() }.getOrNull() ?: return@launch
+            if (_uiState.value.allPapers.isNotEmpty()) return@launch
+            val rows = withContext(computeDispatcher) {
+                val catMap = cached.categories.associate { it.id to it.name }
+                cached.papers
+                    .sortedWith(compareByDescending<PaperDto> { it.reading?.lastRead ?: 0.0 }.thenByDescending { it.created })
+                    .map { p ->
+                        LibraryPaperRow(
+                            paper = p,
+                            categoryName = p.categoryId?.let { catMap[it] } ?: "未分类",
+                            isOffline = runCatching { repo.isPaperOffline(p.id) }.getOrDefault(false)
+                        )
+                    }
+            }
+            if (rows.isNotEmpty() && _uiState.value.allPapers.isEmpty()) {
+                _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    categories = cached.categories,
+                    allPapers = rows
+                )
+            }
         }
     }
 
@@ -79,16 +110,18 @@ class LibraryController(
             )
             runCatching {
                 val overview = repo.getReadingOverview()
-                val catMap = overview.categories.associate { it.id to it.name }
-                val rows = overview.papers
-                    .sortedWith(compareByDescending<PaperDto> { it.reading?.lastRead ?: 0.0 }.thenByDescending { it.created })
-                    .map { p ->
-                        LibraryPaperRow(
-                            paper = p,
-                            categoryName = p.categoryId?.let { catMap[it] } ?: "未分类",
-                            isOffline = repo.isPaperOffline(p.id)
-                        )
-                    }
+                val rows = withContext(computeDispatcher) {
+                    val catMap = overview.categories.associate { it.id to it.name }
+                    overview.papers
+                        .sortedWith(compareByDescending<PaperDto> { it.reading?.lastRead ?: 0.0 }.thenByDescending { it.created })
+                        .map { p ->
+                            LibraryPaperRow(
+                                paper = p,
+                                categoryName = p.categoryId?.let { catMap[it] } ?: "未分类",
+                                isOffline = repo.isPaperOffline(p.id)
+                            )
+                        }
+                }
                 overview.categories to rows
             }.onSuccess { (cats, rows) ->
                 lastRefreshSuccessMs = currentEpochMillis()

@@ -1,12 +1,15 @@
 package site.sangyong.zhixu.ui.home
 
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import site.sangyong.zhixu.core.util.currentEpochMillis
 import site.sangyong.zhixu.data.model.ActiveSpeakerSession
 import site.sangyong.zhixu.data.model.PaperDto
@@ -32,7 +35,8 @@ data class HomeUiState(
 class HomeController(
     private val repo: ZhixuGateway,
     private val scope: CoroutineScope,
-    autoRefresh: Boolean = true
+    autoRefresh: Boolean = true,
+    private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default
 ) {
     private val _uiState = MutableStateFlow(HomeUiState())
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
@@ -41,7 +45,39 @@ class HomeController(
 
     init {
         if (autoRefresh) {
+            hydrateFromCache()
             refresh(initial = true)
+        }
+    }
+
+    private fun hydrateFromCache() {
+        scope.launch {
+            val cached = runCatching { repo.getCachedReadingOverview() }.getOrNull() ?: return@launch
+            if (_uiState.value.continueReadingPaper != null || _uiState.value.recentPapers.isNotEmpty()) return@launch
+            val username = runCatching { repo.currentUsername().orEmpty() }.getOrDefault("")
+            val baseUrl = runCatching { repo.currentOrigin() }.getOrDefault("")
+            val items = withContext(computeDispatcher) {
+                val catMap = cached.categories.associate { it.id to it.name }
+                cached.papers.sortedWith(
+                    compareByDescending<PaperDto> { it.reading?.lastRead ?: 0.0 }
+                        .thenByDescending { it.created }
+                ).take(5).map { p ->
+                    HomePaperItem(
+                        paper = p,
+                        categoryName = p.categoryId?.let { catMap[it] } ?: "未分类",
+                        isOffline = runCatching { repo.isPaperOffline(p.id) }.getOrDefault(false)
+                    )
+                }
+            }
+            if (items.isNotEmpty() && _uiState.value.continueReadingPaper == null && _uiState.value.recentPapers.isEmpty()) {
+                _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    continueReadingPaper = items.firstOrNull(),
+                    recentPapers = items,
+                    username = username.ifBlank { _uiState.value.username },
+                    baseUrl = baseUrl.ifBlank { _uiState.value.baseUrl }
+                )
+            }
         }
     }
 
@@ -70,19 +106,19 @@ class HomeController(
                     val readingDef = async { repo.getReadingOverview() }
                     activeDef.await() to readingDef.await()
                 }
-                val catMap: Map<String, String> = overview.categories.associate { it.id to it.name }
-
-                val sortedPapers = overview.papers.sortedWith(
-                    compareByDescending<PaperDto> { it.reading?.lastRead ?: 0.0 }
-                        .thenByDescending { it.created }
-                )
-
-                val items = sortedPapers.map { p ->
-                    HomePaperItem(
-                        paper = p,
-                        categoryName = p.categoryId?.let { catMap[it] } ?: "未分类",
-                        isOffline = repo.isPaperOffline(p.id)
+                val items = withContext(computeDispatcher) {
+                    val catMap: Map<String, String> = overview.categories.associate { it.id to it.name }
+                    val sortedPapers = overview.papers.sortedWith(
+                        compareByDescending<PaperDto> { it.reading?.lastRead ?: 0.0 }
+                            .thenByDescending { it.created }
                     )
+                    sortedPapers.take(5).map { p ->
+                        HomePaperItem(
+                            paper = p,
+                            categoryName = p.categoryId?.let { catMap[it] } ?: "未分类",
+                            isOffline = repo.isPaperOffline(p.id)
+                        )
+                    }
                 }
 
                 lastRefreshSuccessMs = currentEpochMillis()
@@ -91,7 +127,7 @@ class HomeController(
                     isRefreshing = false,
                     activeSessions = sessions,
                     continueReadingPaper = items.firstOrNull(),
-                    recentPapers = items.take(5),
+                    recentPapers = items,
                     username = username,
                     baseUrl = baseUrl,
                     error = null

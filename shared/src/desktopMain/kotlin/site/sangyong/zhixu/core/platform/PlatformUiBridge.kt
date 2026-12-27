@@ -47,6 +47,12 @@ actual fun rememberPlatformUrlOpener(): (String) -> Unit = remember {
     }
 }
 
+actual fun getCachedPlatformLatexImage(
+    latex: String,
+    textSizePx: Float,
+    colorArgb: Int
+): ImageBitmap? = null
+
 actual fun renderPlatformLatexImage(
     latex: String,
     textSizePx: Float,

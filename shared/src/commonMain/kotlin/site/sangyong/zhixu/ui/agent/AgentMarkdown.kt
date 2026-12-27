@@ -30,16 +30,21 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.Placeholder
@@ -60,6 +65,7 @@ import androidx.compose.ui.unit.sp
 import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.Copy
 import com.composables.icons.lucide.Lucide
+import site.sangyong.zhixu.core.platform.getCachedPlatformLatexImage
 import site.sangyong.zhixu.core.platform.rememberPlatformUrlOpener
 import site.sangyong.zhixu.core.platform.renderPlatformLatexImage
 import site.sangyong.zhixu.core.theme.ZhixuColors
@@ -79,12 +85,14 @@ fun AgentMarkdownContent(
 ) {
     val blocks = remember(markdown) { AgentMarkdownParser.parse(markdown) }
     val openPlatformUrl = rememberPlatformUrlOpener()
-    val handleUrl: (String) -> Unit = { url ->
-        if (allowExternalLinks) {
-            if (isAgentFileApiPath(url) && onOpenAgentFile != null) {
-                onOpenAgentFile(url.trim())
-            } else {
-                openPlatformUrl(url)
+    val handleUrl: (String) -> Unit = remember(allowExternalLinks, onOpenAgentFile, openPlatformUrl) {
+        { url ->
+            if (allowExternalLinks) {
+                if (isAgentFileApiPath(url) && onOpenAgentFile != null) {
+                    onOpenAgentFile(url.trim())
+                } else {
+                    openPlatformUrl(url)
+                }
             }
         }
     }
@@ -303,14 +311,59 @@ private fun RichInlineTextInner(
     val colorArgb = style.color.toArgb()
     val maxMathKey = if (maxMathWidthPx.isFinite()) maxMathWidthPx.toInt() else Int.MAX_VALUE
 
-    val inlineContentMap = remember(inlines, inlineTextPx, colorArgb, maxMathKey) {
+    val uniqueLatex = remember(inlines) {
+        val out = linkedSetOf<String>()
+        fun collectLatex(items: List<MarkdownInline>) {
+            for (item in items) {
+                when (item) {
+                    is MarkdownInline.Math -> out.add(item.latex)
+                    is MarkdownInline.Bold -> collectLatex(item.children)
+                    is MarkdownInline.Italic -> collectLatex(item.children)
+                    is MarkdownInline.Strike -> collectLatex(item.children)
+                    else -> Unit
+                }
+            }
+        }
+        collectLatex(inlines)
+        out.toList()
+    }
+
+    val cachedBitmaps = remember(uniqueLatex, inlineTextPx, colorArgb) {
+        buildMap<String, ImageBitmap> {
+            uniqueLatex.forEach { tex ->
+                getCachedPlatformLatexImage(tex, inlineTextPx, colorArgb)?.let { put(tex, it) }
+            }
+        }
+    }
+    val resolvedBitmaps by produceState(
+        initialValue = cachedBitmaps,
+        uniqueLatex,
+        inlineTextPx,
+        colorArgb
+    ) {
+        val missing = uniqueLatex.filterNot { value.containsKey(it) }
+        if (missing.isNotEmpty()) {
+            val rendered = withContext(Dispatchers.Default) {
+                buildMap<String, ImageBitmap> {
+                    missing.forEach { tex ->
+                        renderPlatformLatexImage(tex, inlineTextPx, colorArgb)?.let { put(tex, it) }
+                    }
+                }
+            }
+            if (rendered.isNotEmpty()) {
+                value = value + rendered
+            }
+        }
+    }
+
+    val inlineContentMap = remember(inlines, resolvedBitmaps, maxMathKey) {
         val map = mutableMapOf<String, InlineTextContent>()
         var mathIdx = 0
         fun collect(items: List<MarkdownInline>) {
             for (item in items) {
                 when (item) {
                     is MarkdownInline.Math -> {
-                        val bmp = renderPlatformLatexImage(item.latex, inlineTextPx, colorArgb)
+                        val bmp = resolvedBitmaps[item.latex]
                         if (bmp != null) {
                             val key = "math_${mathIdx++}"
                             val scale = if (maxMathWidthPx.isFinite() && bmp.width > maxMathWidthPx && maxMathWidthPx > 0f) {
@@ -542,8 +595,15 @@ private fun MarkdownMathBlock(latex: String) {
     val density = LocalDensity.current
     val textSizePx = with(density) { 17.sp.toPx() }
     val colorArgb = ZhixuColors.InkPrimary.toArgb()
-    val bmp = remember(latex, textSizePx, colorArgb) {
-        renderPlatformLatexImage(latex, textSizePx, colorArgb)
+    val cached = remember(latex, textSizePx, colorArgb) {
+        getCachedPlatformLatexImage(latex, textSizePx, colorArgb)
+    }
+    val bmp by produceState(initialValue = cached, latex, textSizePx, colorArgb) {
+        if (value == null) {
+            value = withContext(Dispatchers.Default) {
+                renderPlatformLatexImage(latex, textSizePx, colorArgb)
+            }
+        }
     }
 
     val shape = RoundedCornerShape(12.dp)
@@ -563,11 +623,12 @@ private fun MarkdownMathBlock(latex: String) {
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             contentAlignment = Alignment.Center
         ) {
-            if (bmp != null) {
-                val wDp = with(density) { bmp.width.toDp() }
-                val hDp = with(density) { bmp.height.toDp() }
+            val resolvedBmp = bmp
+            if (resolvedBmp != null) {
+                val wDp = with(density) { resolvedBmp.width.toDp() }
+                val hDp = with(density) { resolvedBmp.height.toDp() }
                 Image(
-                    bitmap = bmp,
+                    bitmap = resolvedBmp,
                     contentDescription = latex,
                     modifier = Modifier.size(width = wDp, height = hDp)
                 )

@@ -85,7 +85,14 @@ object AndroidLatexInit {
 }
 
 private object AndroidLatexBitmapCache {
-    private val cache = object : LruCache<String, Bitmap>(96) {}
+    private val cache = object : LruCache<String, Bitmap>(160) {}
+
+    fun getIfCached(latex: String, textSizePx: Float, colorArgb: Int): Bitmap? {
+        val clean = latex.trim()
+        if (clean.isEmpty()) return null
+        val key = "$clean|${textSizePx.toInt()}|$colorArgb"
+        return cache.get(key)
+    }
 
     fun render(latex: String, textSizePx: Float, colorArgb: Int): Bitmap? {
         val clean = latex.trim()
@@ -122,6 +129,12 @@ actual fun rememberPlatformUrlOpener(): (String) -> Unit {
         }
     }
 }
+
+actual fun getCachedPlatformLatexImage(
+    latex: String,
+    textSizePx: Float,
+    colorArgb: Int
+): ImageBitmap? = AndroidLatexBitmapCache.getIfCached(latex, textSizePx, colorArgb)?.asImageBitmap()
 
 actual fun renderPlatformLatexImage(
     latex: String,

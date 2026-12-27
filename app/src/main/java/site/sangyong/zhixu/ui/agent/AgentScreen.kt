@@ -114,6 +114,8 @@ import com.composables.icons.lucide.Trash2
 import com.composables.icons.lucide.Undo2
 import com.composables.icons.lucide.X
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import me.saket.telephoto.zoomable.ZoomSpec
 import me.saket.telephoto.zoomable.rememberZoomableState
@@ -154,7 +156,9 @@ fun AgentScreen(
     onOpenWebPreview: (title: String, url: String, draftId: String, localHtmlPath: String) -> Unit,
     onOpenNativePdfPreview: (title: String, localPdf: File) -> Unit
 ) {
-    val state by coordinator.uiState.collectAsState()
+    val state by remember(coordinator) {
+        coordinator.uiState.map { it.copy(composerText = "") }.distinctUntilChanged()
+    }.collectAsState(initial = coordinator.uiState.value.copy(composerText = ""))
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
@@ -183,8 +187,8 @@ fun AgentScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                coordinator.refreshCapabilities()
-                coordinator.refreshConversations()
+                coordinator.refreshCapabilitiesIfStale()
+                coordinator.refreshConversationsIfStale()
                 coordinator.resyncActiveTaskOnResume()
             }
         }
@@ -449,7 +453,9 @@ fun AgentScreen(
                 }
             } else {
                 val activeTask = state.latestTask
-                val olderTurns = state.thread?.turns.orEmpty().filter { it.id != activeTask?.id }
+                val olderTurns = remember(state.thread?.turns, activeTask?.id) {
+                    state.thread?.turns.orEmpty().filter { it.id != activeTask?.id }
+                }
 
                 LazyColumn(
                     state = listState,
@@ -458,7 +464,7 @@ fun AgentScreen(
                     verticalArrangement = Arrangement.spacedBy(20.dp)
                 ) {
                     if (activeTask == null) {
-                        item {
+                        item(contentType = "empty") {
                             EmptyConversationStarter(
                                 state = state,
                                 onQuickPrompt = { prompt ->
@@ -471,7 +477,7 @@ fun AgentScreen(
                         val canFollowUpUi = state.aiEnabled &&
                             state.uiContextAvailable &&
                             !state.activeConversationId.isNullOrBlank()
-                        items(olderTurns, key = { it.id }) { turn ->
+                        items(olderTurns, key = { it.id }, contentType = { "history_turn" }) { turn ->
                             HistoryTurnBlock(
                                 turn = turn,
                                 isLoadingResults = inspectedLoadingId == turn.id,
@@ -491,7 +497,7 @@ fun AgentScreen(
                             )
                         }
 
-                        item(key = "active_${activeTask.id}") {
+                        item(key = "active_${activeTask.id}", contentType = "active_turn") {
                             ActiveTaskTurnBlock(
                                 task = activeTask,
                                 effectiveState = state.thread?.turns?.find { it.id == activeTask.id }?.effectiveState,
@@ -621,6 +627,7 @@ fun AgentScreen(
         // 4. Floating Unified White Composer Pill directly on warm paper
         EditorialComposerDock(
             state = state,
+            coordinator = coordinator,
             onOpenAttachments = { showAttachmentSheet = true },
             onToggleWebSearch = coordinator::toggleWebSearch,
             onClearUiContext = coordinator::clearUiContext,
@@ -2040,6 +2047,7 @@ private fun PresentationDraftCard(
 @Composable
 private fun EditorialComposerDock(
     state: AgentUiState,
+    coordinator: AgentSessionCoordinator,
     onOpenAttachments: () -> Unit,
     onToggleWebSearch: () -> Unit,
     onClearUiContext: () -> Unit,
@@ -2053,6 +2061,9 @@ private fun EditorialComposerDock(
     onSend: () -> Unit,
     onCancel: () -> Unit
 ) {
+    val composerText by remember(coordinator) {
+        coordinator.uiState.map { it.composerText }.distinctUntilChanged()
+    }.collectAsState(initial = coordinator.uiState.value.composerText)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -2194,7 +2205,7 @@ private fun EditorialComposerDock(
                             .padding(vertical = 8.dp),
                         contentAlignment = Alignment.CenterStart
                     ) {
-                        if (state.composerText.isEmpty()) {
+                        if (composerText.isEmpty()) {
                             Text(
                                 text = when {
                                     isTaskRunning -> "AI 正在处理本轮请求…"
@@ -2208,7 +2219,7 @@ private fun EditorialComposerDock(
                             )
                         }
                         BasicTextField(
-                            value = state.composerText,
+                            value = composerText,
                             onValueChange = onUpdateComposerText,
                             enabled = !isTaskRunning && !state.isSending,
                             maxLines = 5,
@@ -2241,7 +2252,7 @@ private fun EditorialComposerDock(
                             )
                         }
                     } else {
-                        val canSend = !state.isSending && state.composerText.isNotBlank() && state.latestTask?.legacyDisabled != true
+                        val canSend = !state.isSending && composerText.isNotBlank() && state.latestTask?.legacyDisabled != true
                         Box(
                             modifier = Modifier
                                 .size(38.dp)

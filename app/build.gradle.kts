@@ -69,6 +69,10 @@ android {
         buildConfig = true
     }
 
+    composeCompiler {
+        stabilityConfigurationFile = rootProject.layout.projectDirectory.file("compose_compiler_config.conf")
+    }
+
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"

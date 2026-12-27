@@ -10,6 +10,15 @@ import androidx.compose.ui.graphics.ImageBitmap
 expect fun rememberPlatformUrlOpener(): (String) -> Unit
 
 /**
+ * Non-blocking cache lookup for an already rasterized LaTeX formula bitmap.
+ */
+expect fun getCachedPlatformLatexImage(
+    latex: String,
+    textSizePx: Float,
+    colorArgb: Int
+): ImageBitmap?
+
+/**
  * Platform LaTeX formula renderer returning a rasterized ImageBitmap when supported (JLatexMath on Android),
  * or null to trigger clean monospace formula fallback.
  */

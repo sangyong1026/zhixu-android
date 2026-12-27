@@ -91,8 +91,108 @@ object AgentMarkdownParser {
     private val orderedRegex = Regex("^\\s*(\\d+)[.)]\\s+(.+)$")
     private val dividerRegex = Regex("^\\s*(?:---|\\*\\*\\*|___)\\s*$")
 
+    private const val MAX_CACHE_ENTRIES = 64
+    private const val STREAM_SPLIT_MIN_LEN = 320
+    private val fullParseCache = LinkedHashMap<String, List<MarkdownBlock>>()
+    private var lastPrefixText: String = ""
+    private var lastPrefixBlocks: List<MarkdownBlock> = emptyList()
+
+    private fun cacheGet(key: String): List<MarkdownBlock>? {
+        val hit = fullParseCache[key] ?: return null
+        fullParseCache.remove(key)
+        fullParseCache[key] = hit
+        return hit
+    }
+
+    private fun cachePut(key: String, value: List<MarkdownBlock>) {
+        if (fullParseCache.size >= MAX_CACHE_ENTRIES) {
+            val oldest = fullParseCache.keys.firstOrNull()
+            if (oldest != null) fullParseCache.remove(oldest)
+        }
+        fullParseCache[key] = value
+    }
+
+    /**
+     * Finds the character index right after the last top-level blank line (`\n\n`)
+     * outside fenced code blocks and display math blocks, allowing incremental
+     * parsing of long streaming AI replies without re-parsing completed paragraphs.
+     */
+    private fun findSafeBlockSplitIndex(text: String): Int {
+        var idx = 0
+        var inFence = false
+        var inDollarMath = false
+        var inBracketMath = false
+        var lastSafeSplit = -1
+        val len = text.length
+
+        while (idx < len) {
+            var lineEnd = text.indexOf('\n', idx)
+            if (lineEnd < 0) lineEnd = len
+            val trimmed = text.substring(idx, lineEnd).trim()
+
+            when {
+                trimmed.startsWith("```") && !inDollarMath && !inBracketMath -> {
+                    inFence = !inFence
+                }
+                !inFence && !inBracketMath && trimmed.startsWith("$$") -> {
+                    val after = trimmed.removePrefix("$$")
+                    if (!after.contains("$$")) {
+                        inDollarMath = !inDollarMath
+                    }
+                }
+                !inFence && inDollarMath && trimmed.contains("$$") -> {
+                    inDollarMath = false
+                }
+                !inFence && !inDollarMath && trimmed.startsWith("\\[") -> {
+                    if (!trimmed.contains("\\]")) inBracketMath = true
+                }
+                !inFence && inBracketMath && trimmed.contains("\\]") -> {
+                    inBracketMath = false
+                }
+                !inFence && !inDollarMath && !inBracketMath && trimmed.isEmpty() -> {
+                    if (lineEnd < len) {
+                        lastSafeSplit = lineEnd + 1
+                    }
+                }
+            }
+
+            if (lineEnd >= len) break
+            idx = lineEnd + 1
+        }
+        return lastSafeSplit
+    }
+
     fun parse(raw: String): List<MarkdownBlock> {
         val text = raw.replace("\r\n", "\n")
+        if (text.isBlank()) return emptyList()
+        cacheGet(text)?.let { return it }
+
+        val result = if (text.length > STREAM_SPLIT_MIN_LEN) {
+            val splitIdx = findSafeBlockSplitIndex(text)
+            if (splitIdx in 1 until text.length) {
+                val prefix = text.substring(0, splitIdx)
+                val tail = text.substring(splitIdx)
+                val prefixBlocks = if (prefix == lastPrefixText) {
+                    lastPrefixBlocks
+                } else {
+                    parseUncached(prefix).also {
+                        lastPrefixText = prefix
+                        lastPrefixBlocks = it
+                    }
+                }
+                val tailBlocks = parseUncached(tail)
+                if (tailBlocks.isEmpty()) prefixBlocks else prefixBlocks + tailBlocks
+            } else {
+                parseUncached(text)
+            }
+        } else {
+            parseUncached(text)
+        }
+        cachePut(text, result)
+        return result
+    }
+
+    private fun parseUncached(text: String): List<MarkdownBlock> {
         if (text.isBlank()) return emptyList()
         val lines = text.split('\n')
         val blocks = mutableListOf<MarkdownBlock>()

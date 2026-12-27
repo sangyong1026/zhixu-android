@@ -191,7 +191,8 @@ class SharedDomainControllersTest {
         assertTrue(succeeded)
         assertNull(login.uiState.value.error)
 
-        val library = LibraryController(fake, this)
+        val testDispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)
+        val library = LibraryController(fake, this, computeDispatcher = testDispatcher)
         advanceUntilIdle()
         assertEquals(2, library.uiState.value.allPapers.size)
         library.selectCategory("c1")

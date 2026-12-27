@@ -130,6 +130,8 @@ class AgentSessionCoordinator(
     private var pendingRetryTaskId: String? = null
     private var pendingRetryOperationId: String? = null
     private var lastSyncedReplyLength: Int = 0
+    private var lastCapabilitiesFetchMs: Long = 0L
+    private var lastConversationsFetchMs: Long = 0L
     private val pendingDeltaBuffer = StringBuilder()
     private var pendingDeltaTaskId: String? = null
     private var deltaFlushJob: Job? = null
@@ -209,11 +211,20 @@ class AgentSessionCoordinator(
         }
     }
 
+    fun refreshConversationsIfStale(minIntervalMs: Long = 10_000L) {
+        val now = currentEpochMillis()
+        if (lastConversationsFetchMs > 0L && (now - lastConversationsFetchMs) < minIntervalMs) {
+            return
+        }
+        refreshConversations()
+    }
+
     fun refreshConversations() {
         scope.launch {
             _uiState.value = _uiState.value.copy(isLoadingConversations = true)
             runCatching { repo.getAgentConversations() }
                 .onSuccess { convs ->
+                    lastConversationsFetchMs = currentEpochMillis()
                     val current = _uiState.value
                     var banner = current.runningTaskSummary
                     val running = convs.firstOrNull { it.state == "running" }
@@ -305,9 +316,20 @@ class AgentSessionCoordinator(
         _uiState.value = _uiState.value.copy(researchLayout = null)
     }
 
+    fun refreshCapabilitiesIfStale(minIntervalMs: Long = 300_000L) {
+        val now = currentEpochMillis()
+        if (lastCapabilitiesFetchMs > 0L && (now - lastCapabilitiesFetchMs) < minIntervalMs) {
+            return
+        }
+        refreshCapabilities()
+    }
+
     fun refreshCapabilities() {
         scope.launch {
             val caps = runCatching { repo.getAgentCapabilities() }.getOrNull()
+            if (caps != null) {
+                lastCapabilitiesFetchMs = currentEpochMillis()
+            }
             val webAvailable = caps?.webSearchAvailable ?: false
             val uiCtxAvailable = caps?.uiContextAvailable ?: false
             val layouts = caps?.availableResearchLayouts.orEmpty()

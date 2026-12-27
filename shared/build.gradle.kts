@@ -84,3 +84,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 }
+
+composeCompiler {
+    stabilityConfigurationFile = rootProject.layout.projectDirectory.file("compose_compiler_config.conf")
+}

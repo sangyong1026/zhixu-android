@@ -340,7 +340,7 @@ fun LibraryScreen(
                             }
                         }
                     } else {
-                        items(filtered, key = { it.paper.id }) { row ->
+                        items(filtered, key = { it.paper.id }, contentType = { "paper_row" }) { row ->
                             val isBusy = row.paper.id in state.downloadingPaperIds
                             val page = row.paper.reading?.page ?: 1
                             ZhixuCard(
