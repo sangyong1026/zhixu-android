@@ -24,8 +24,8 @@ android {
         applicationId = "site.sangyong.zhixu"
         minSdk = 26
         targetSdk = 35
-        versionCode = 47
-        versionName = "1.6.9"
+        versionCode = 48
+        versionName = "1.6.10"
 
         resourceConfigurations += listOf("zh", "en")
 
