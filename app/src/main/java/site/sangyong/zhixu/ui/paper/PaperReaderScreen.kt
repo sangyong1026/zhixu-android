@@ -4,8 +4,10 @@ import android.content.Intent
 import android.view.HapticFeedbackConstants
 import android.graphics.Bitmap
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -52,6 +54,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -60,6 +64,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -116,6 +121,7 @@ import com.composables.icons.lucide.CircleAlert
 import com.composables.icons.lucide.Copy
 import com.composables.icons.lucide.Download
 import com.composables.icons.lucide.Eye
+import com.composables.icons.lucide.EyeOff
 import com.composables.icons.lucide.FileCheck
 import com.composables.icons.lucide.Highlighter
 import com.composables.icons.lucide.List
@@ -125,6 +131,7 @@ import com.composables.icons.lucide.Search
 import com.composables.icons.lucide.Share2
 import com.composables.icons.lucide.Sparkles
 import com.composables.icons.lucide.SquarePen
+import com.composables.icons.lucide.Sun
 import com.composables.icons.lucide.Trash2
 import com.composables.icons.lucide.X
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -141,6 +148,7 @@ import site.sangyong.zhixu.core.ui.ZhixuHairline
 import site.sangyong.zhixu.core.ui.ZhixuIconButton
 import site.sangyong.zhixu.core.ui.ZhixuLightButton
 import site.sangyong.zhixu.core.ui.ZhixuPrimaryButton
+import site.sangyong.zhixu.core.ui.ZhixuReadingProgressBar
 import site.sangyong.zhixu.data.model.PaperAnnotationDto
 import site.sangyong.zhixu.data.pdf.NativePdfDocument
 import site.sangyong.zhixu.data.pdf.PdfBoxTextExtractor
@@ -182,6 +190,12 @@ fun PaperReaderScreen(
     var showAnnotationsSheet by remember { mutableStateOf(false) }
     var showTocSheet by remember { mutableStateOf(false) }
     var showSearchBar by remember { mutableStateOf(false) }
+    var immersiveMode by remember { mutableStateOf(false) }
+    LaunchedEffect(showSearchBar, state.isBoxMarkMode) {
+        if (showSearchBar || state.isBoxMarkMode) {
+            immersiveMode = false
+        }
+    }
     LaunchedEffect(showSearchBar) {
         if (showSearchBar) {
             runCatching { searchFocusRequester.requestFocus() }
@@ -269,6 +283,12 @@ fun PaperReaderScreen(
             .statusBarsPadding()
     ) {
         // 1. Compact Top Bar (48dp)
+        androidx.compose.animation.AnimatedVisibility(
+            visible = !immersiveMode,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -345,9 +365,16 @@ fun PaperReaderScreen(
         }
 
         ZhixuHairline()
+        }
+        }
 
         // Collapsible Full-Text Search Bar
-        if (showSearchBar) {
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showSearchBar,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -452,10 +479,16 @@ fun PaperReaderScreen(
                 )
             }
             ZhixuHairline()
+            }
         }
 
         // Active Box Mark Mode Banner
-        if (state.isBoxMarkMode) {
+        androidx.compose.animation.AnimatedVisibility(
+            visible = state.isBoxMarkMode,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -479,6 +512,7 @@ fun PaperReaderScreen(
                 }
             }
             ZhixuHairline()
+            }
         }
 
         if (state.error != null) {
@@ -1057,10 +1091,63 @@ fun PaperReaderScreen(
                     }
                 }
             }
+
+            // Floating capsule to exit immersive mode (never intercepts touches on PDF canvas)
+            androidx.compose.animation.AnimatedVisibility(
+                visible = immersiveMode,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 12.dp, bottom = 14.dp)
+                    .navigationBarsPadding()
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = ZhixuColors.SheetWhite.copy(alpha = 0.90f),
+                    border = BorderStroke(0.7.dp, ZhixuColors.ButtonBorder),
+                    shadowElevation = 5.dp,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            immersiveMode = false
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Lucide.Eye,
+                            contentDescription = null,
+                            tint = ZhixuColors.CinnabarRed,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "${state.currentPage}/${state.totalPages} · 退出沉浸",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ZhixuColors.InkPrimary
+                        )
+                    }
+                }
+            }
         }
 
-        // 3. Bottom Bar (Paging & Quick TOC/Jump)
-        ZhixuHairline()
+        // 3. Bottom Bar (Progress hairline + Paging & Quick TOC/Jump)
+        androidx.compose.animation.AnimatedVisibility(
+            visible = !immersiveMode,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+        ZhixuReadingProgressBar(
+            progress = (state.currentPage.toFloat() / state.totalPages.coerceAtLeast(1)).coerceIn(0f, 1f),
+            height = 2.5.dp,
+            modifier = Modifier.fillMaxWidth()
+        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1071,7 +1158,10 @@ fun PaperReaderScreen(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             ZhixuLightButton(
-                onClick = { viewModel.goToPage(state.currentPage - 1) },
+                onClick = {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    viewModel.goToPage(state.currentPage - 1)
+                },
                 enabled = state.currentPage > 1,
                 chromeHeight = 36.dp,
                 contentPadding = PaddingValues(horizontal = 12.dp)
@@ -1080,26 +1170,44 @@ fun PaperReaderScreen(
                 Text("上页", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
 
-            ZhixuLightButton(
-                onClick = {
-                    pageJumpInput = state.currentPage.toString()
-                    showTocSheet = true
-                },
-                softBackground = true,
-                chromeHeight = 36.dp,
-                contentPadding = PaddingValues(horizontal = 12.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Icon(Lucide.List, contentDescription = "目录与跳页", modifier = Modifier.size(13.dp))
-                Text(
-                    text = "${state.currentPage} / ${state.totalPages}",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = ZhixuColors.InkPrimary
+                ZhixuLightButton(
+                    onClick = {
+                        pageJumpInput = state.currentPage.toString()
+                        showTocSheet = true
+                    },
+                    softBackground = true,
+                    chromeHeight = 36.dp,
+                    contentPadding = PaddingValues(horizontal = 12.dp)
+                ) {
+                    Icon(Lucide.List, contentDescription = "目录与跳页", modifier = Modifier.size(13.dp))
+                    Text(
+                        text = "${state.currentPage} / ${state.totalPages}",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = ZhixuColors.InkPrimary
+                    )
+                }
+                CompactTopAction(
+                    icon = Lucide.EyeOff,
+                    contentDescription = "沉浸阅读",
+                    tint = ZhixuColors.InkMuted,
+                    onClick = {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        showSearchBar = false
+                        immersiveMode = true
+                    }
                 )
             }
 
             ZhixuLightButton(
-                onClick = { viewModel.goToPage(state.currentPage + 1) },
+                onClick = {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    viewModel.goToPage(state.currentPage + 1)
+                },
                 enabled = state.currentPage < state.totalPages,
                 chromeHeight = 36.dp,
                 contentPadding = PaddingValues(horizontal = 12.dp)
@@ -1107,6 +1215,8 @@ fun PaperReaderScreen(
                 Text("下页", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 Icon(Lucide.ChevronRight, contentDescription = null, modifier = Modifier.size(14.dp))
             }
+        }
+        }
         }
     }
 
@@ -1445,6 +1555,132 @@ fun PaperReaderScreen(
                 ) {
                     Text("目录与快速跳页", style = MaterialTheme.typography.titleMedium)
                     Text("共 ${state.totalPages} 页", style = MaterialTheme.typography.bodySmall)
+                }
+
+                if (state.totalPages > 1) {
+                    var scrubPage by remember(state.currentPage) { mutableFloatStateOf(state.currentPage.toFloat()) }
+                    val scrubInt = scrubPage.roundToInt().coerceIn(1, state.totalPages)
+                    val scrubPct = ((scrubInt * 100f) / state.totalPages).roundToInt()
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "快速拖动跳页 · 第 $scrubInt / ${state.totalPages} 页（$scrubPct%）",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ZhixuColors.InkMuted
+                        )
+                        Slider(
+                            value = scrubPage,
+                            onValueChange = { next ->
+                                val prevInt = scrubPage.roundToInt()
+                                scrubPage = next
+                                if (next.roundToInt() != prevInt) {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                }
+                            },
+                            valueRange = 1f..state.totalPages.toFloat(),
+                            onValueChangeFinished = {
+                                val target = scrubPage.roundToInt().coerceIn(1, state.totalPages)
+                                pageJumpInput = target.toString()
+                                viewModel.goToPage(target)
+                            },
+                            colors = SliderDefaults.colors(
+                                thumbColor = ZhixuColors.CinnabarRed,
+                                activeTrackColor = ZhixuColors.CinnabarRed,
+                                inactiveTrackColor = ZhixuColors.PanelBg
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (appSettings.keepScreenOn) ZhixuColors.RedWash else ZhixuColors.PanelBg,
+                        border = BorderStroke(
+                            0.7.dp,
+                            if (appSettings.keepScreenOn) ZhixuColors.RedWashBorder else ZhixuColors.Hairline
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                viewModel.setKeepScreenOn(!appSettings.keepScreenOn)
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+                        ) {
+                            Icon(
+                                Lucide.Sun,
+                                contentDescription = null,
+                                tint = if (appSettings.keepScreenOn) ZhixuColors.CinnabarRed else ZhixuColors.InkMuted,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = if (appSettings.keepScreenOn) "常亮已开" else "屏幕常亮",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (appSettings.keepScreenOn) ZhixuColors.CinnabarRed else ZhixuColors.InkPrimary
+                            )
+                        }
+                    }
+
+                    val canSharePdf = state.localPdfPath != null
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = ZhixuColors.PanelBg,
+                        border = BorderStroke(0.7.dp, ZhixuColors.Hairline),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(enabled = canSharePdf) {
+                                val path = state.localPdfPath ?: return@clickable
+                                val pdfFile = File(path)
+                                if (pdfFile.isFile) {
+                                    runCatching {
+                                        val uri = FileProvider.getUriForFile(
+                                            context,
+                                            "${context.packageName}.fileprovider",
+                                            pdfFile
+                                        )
+                                        val intent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "application/pdf"
+                                            putExtra(Intent.EXTRA_STREAM, uri)
+                                            putExtra(Intent.EXTRA_SUBJECT, state.title)
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        showTocSheet = false
+                                        context.startActivity(Intent.createChooser(intent, "分享原 PDF"))
+                                    }
+                                }
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+                        ) {
+                            Icon(
+                                Lucide.Share2,
+                                contentDescription = null,
+                                tint = if (canSharePdf) ZhixuColors.InkPrimary else ZhixuColors.InkSubtle,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "分享原 PDF",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (canSharePdf) ZhixuColors.InkPrimary else ZhixuColors.InkSubtle
+                            )
+                        }
+                    }
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -16,7 +16,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -41,7 +45,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
@@ -52,6 +58,7 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.draw.clip
 import android.view.HapticFeedbackConstants
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -596,7 +603,21 @@ private fun ZhixuRootApp(
                                     AgentBannerStatus.CANCELLED -> ZhixuColors.InkSubtle
                                     AgentBannerStatus.RUNNING, null -> ZhixuColors.CinnabarRed
                                 }
-                                val tint = if (selected) ZhixuColors.CinnabarRed else ZhixuColors.InkMuted
+                                val tint by animateColorAsState(
+                                    targetValue = if (selected) ZhixuColors.CinnabarRed else ZhixuColors.InkMuted,
+                                    animationSpec = tween(durationMillis = 180),
+                                    label = "tabTint"
+                                )
+                                val pillColor by animateColorAsState(
+                                    targetValue = if (selected) ZhixuColors.RedWash else Color.Transparent,
+                                    animationSpec = tween(durationMillis = 180),
+                                    label = "tabPill"
+                                )
+                                val iconScale by animateFloatAsState(
+                                    targetValue = if (selected) 1.08f else 1f,
+                                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                    label = "tabScale"
+                                )
                                 Column(
                                     modifier = Modifier
                                         .weight(1f)
@@ -608,24 +629,38 @@ private fun ZhixuRootApp(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.Center
                                 ) {
-                                    Box(contentAlignment = Alignment.TopEnd) {
-                                        Icon(
-                                            imageVector = icon,
-                                            contentDescription = label,
-                                            tint = tint,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                        if (showLiveDot) {
-                                            Box(
+                                    Box(
+                                        modifier = Modifier
+                                            .width(44.dp)
+                                            .height(26.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(pillColor),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Box(contentAlignment = Alignment.TopEnd) {
+                                            Icon(
+                                                imageVector = icon,
+                                                contentDescription = label,
+                                                tint = tint,
                                                 modifier = Modifier
-                                                    .offset(x = 4.dp, y = (-2).dp)
-                                                    .size(5.5.dp)
-                                                    .clip(CircleShape)
-                                                    .background(dotColor)
+                                                    .size(20.dp)
+                                                    .graphicsLayer {
+                                                        scaleX = iconScale
+                                                        scaleY = iconScale
+                                                    }
                                             )
+                                            if (showLiveDot) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .offset(x = 4.dp, y = (-2).dp)
+                                                        .size(5.5.dp)
+                                                        .clip(CircleShape)
+                                                        .background(dotColor)
+                                                )
+                                            }
                                         }
                                     }
-                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Spacer(modifier = Modifier.height(3.dp))
                                     Text(
                                         text = label,
                                         fontSize = 11.sp,

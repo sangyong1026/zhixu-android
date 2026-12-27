@@ -41,6 +41,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -79,8 +80,11 @@ import site.sangyong.zhixu.core.ui.ZhixuHairline
 import site.sangyong.zhixu.core.ui.ZhixuHomeSkeleton
 import site.sangyong.zhixu.core.ui.ZhixuIconButton
 import site.sangyong.zhixu.core.ui.ZhixuLightButton
+import site.sangyong.zhixu.core.ui.ZhixuLivePulseDot
 import site.sangyong.zhixu.core.ui.ZhixuPrimaryButton
+import site.sangyong.zhixu.core.ui.ZhixuReadingProgressBar
 import site.sangyong.zhixu.data.model.PaperDto
+import kotlin.math.roundToInt
 import site.sangyong.zhixu.ui.agent.AgentBannerReducer
 import site.sangyong.zhixu.ui.agent.AgentBannerStatus
 import site.sangyong.zhixu.ui.agent.RunningAgentBanner
@@ -104,6 +108,7 @@ fun HomeScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val listState = rememberLazyListState()
     var selectedSessionIdx by remember { mutableIntStateOf(0) }
+    var updateBannerDismissed by remember { mutableStateOf(false) }
 
     LaunchedEffect(scrollToTopNonce) {
         if (scrollToTopNonce > 0) {
@@ -245,6 +250,57 @@ fun HomeScreen(
                                     ZhixuLightButton(onClick = { viewModel.refresh() }, chromeHeight = 32.dp) {
                                         Icon(Lucide.RefreshCw, contentDescription = null, modifier = Modifier.size(13.dp))
                                         Text("重试", fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 0a) Dismissible OTA update banner
+                    if (hasUpdateAvailable && !updateBannerDismissed) {
+                        item(key = "ota_update_banner") {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = ZhixuColors.RedWash,
+                                border = BorderStroke(0.8.dp, ZhixuColors.RedWashBorder),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable(onClick = onOpenSettings)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Lucide.Sparkles,
+                                        contentDescription = null,
+                                        tint = ZhixuColors.CinnabarRed,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = "发现新版本，点击前往设置更新",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = ZhixuColors.CinnabarRed,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .clip(CircleShape)
+                                            .clickable { updateBannerDismissed = true },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Lucide.X,
+                                            contentDescription = "忽略更新提示",
+                                            tint = ZhixuColors.CinnabarRed,
+                                            modifier = Modifier.size(14.dp)
+                                        )
                                     }
                                 }
                             }
@@ -471,12 +527,16 @@ fun HomeScreen(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(7.dp)
-                                                        .clip(CircleShape)
-                                                        .background(ZhixuColors.LiveGreen)
-                                                )
+                                                if (chosenSession.live) {
+                                                    ZhixuLivePulseDot(color = ZhixuColors.LiveGreen, size = 7.dp)
+                                                } else {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(7.dp)
+                                                            .clip(CircleShape)
+                                                            .background(ZhixuColors.LiveGreen)
+                                                    )
+                                                }
                                                 Text(
                                                     "电脑正在演示",
                                                     fontSize = 12.sp,
@@ -600,6 +660,8 @@ fun HomeScreen(
                                                 style = MaterialTheme.typography.titleMedium,
                                                 lineHeight = 22.sp
                                             )
+                                            val progress = (page.toFloat() / topPaper.paper.pages.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                            val pct = (progress * 100f).roundToInt()
                                             FlowRow(
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                                 verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -616,6 +678,13 @@ fun HomeScreen(
                                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                                     )
                                                 }
+                                                Text(
+                                                    text = "$pct%",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = ZhixuColors.CinnabarRed,
+                                                    modifier = Modifier.align(Alignment.CenterVertically)
+                                                )
                                                 if (topPaper.isOffline) {
                                                     Surface(
                                                         shape = RoundedCornerShape(7.dp),
@@ -632,6 +701,10 @@ fun HomeScreen(
                                                     }
                                                 }
                                             }
+                                            ZhixuReadingProgressBar(
+                                                progress = progress,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
                                         }
 
                                         Icon(
@@ -716,6 +789,15 @@ fun HomeScreen(
                                                     text = "第 $p / ${row.paper.pages} 页 · ${if (row.isOffline) "已离线" else "在线"}",
                                                     style = MaterialTheme.typography.bodySmall
                                                 )
+                                                if (row.paper.pages > 1 && row.paper.reading != null) {
+                                                    ZhixuReadingProgressBar(
+                                                        progress = (p.toFloat() / row.paper.pages).coerceIn(0f, 1f),
+                                                        height = 2.5.dp,
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(top = 2.dp)
+                                                    )
+                                                }
                                             }
                                             Icon(Lucide.ChevronRight, contentDescription = null, tint = ZhixuColors.InkMuted, modifier = Modifier.size(18.dp))
                                         }

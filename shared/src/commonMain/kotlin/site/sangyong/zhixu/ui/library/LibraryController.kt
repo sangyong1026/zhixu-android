@@ -13,6 +13,13 @@ import site.sangyong.zhixu.data.model.CategoryDto
 import site.sangyong.zhixu.data.model.PaperDto
 import site.sangyong.zhixu.data.repository.ZhixuGateway
 
+enum class LibrarySortMode(val label: String) {
+    RECENT_READ("最近阅读"),
+    NEWEST("最新导入"),
+    TITLE("标题 A–Z"),
+    MOST_NOTES("批注最多")
+}
+
 data class LibraryPaperRow(
     val paper: PaperDto,
     val categoryName: String,
@@ -27,6 +34,9 @@ data class LibraryUiState(
     val allPapers: List<LibraryPaperRow> = emptyList(),
     val selectedCategoryId: String? = null, // null = 全部, "__uncategorized__" = 未分类
     val searchQuery: String = "",
+    val onlyOffline: Boolean = false,
+    val onlyBookmarked: Boolean = false,
+    val sortMode: LibrarySortMode = LibrarySortMode.RECENT_READ,
     val downloadingPaperIds: Set<String> = emptySet(),
     val notice: String? = null,
     val error: String? = null
@@ -34,17 +44,31 @@ data class LibraryUiState(
     val filteredPapers: List<LibraryPaperRow>
         get() {
             val q = searchQuery.trim().lowercase()
-            return allPapers.filter { row ->
+            val matched = allPapers.filter { row ->
                 val catMatch = when (selectedCategoryId) {
                     null -> true
                     "__uncategorized__" -> row.paper.categoryId == null
                     else -> row.paper.categoryId == selectedCategoryId
                 }
+                val offlineMatch = !onlyOffline || row.isOffline
+                val bookmarkMatch = !onlyBookmarked || row.paper.bookmarked || row.paper.reading?.bookmarked == true
                 val qMatch = q.isEmpty() ||
                     row.paper.title.lowercase().contains(q) ||
                     row.categoryName.lowercase().contains(q) ||
                     row.paper.sources.any { it.title.lowercase().contains(q) }
-                catMatch && qMatch
+                catMatch && offlineMatch && bookmarkMatch && qMatch
+            }
+            return when (sortMode) {
+                LibrarySortMode.RECENT_READ -> matched.sortedWith(
+                    compareByDescending<LibraryPaperRow> { it.paper.reading?.lastRead ?: 0.0 }
+                        .thenByDescending { it.paper.created }
+                )
+                LibrarySortMode.NEWEST -> matched.sortedByDescending { it.paper.created }
+                LibrarySortMode.TITLE -> matched.sortedBy { it.paper.title.lowercase() }
+                LibrarySortMode.MOST_NOTES -> matched.sortedWith(
+                    compareByDescending<LibraryPaperRow> { it.paper.noteCount }
+                        .thenByDescending { it.paper.reading?.lastRead ?: 0.0 }
+                )
             }
         }
 }
@@ -148,6 +172,27 @@ class LibraryController(
 
     fun updateSearchQuery(query: String) {
         _uiState.value = _uiState.value.copy(searchQuery = query)
+    }
+
+    fun toggleOnlyOffline() {
+        _uiState.value = _uiState.value.copy(onlyOffline = !_uiState.value.onlyOffline)
+    }
+
+    fun toggleOnlyBookmarked() {
+        _uiState.value = _uiState.value.copy(onlyBookmarked = !_uiState.value.onlyBookmarked)
+    }
+
+    fun setSortMode(mode: LibrarySortMode) {
+        _uiState.value = _uiState.value.copy(sortMode = mode)
+    }
+
+    fun clearAllFilters() {
+        _uiState.value = _uiState.value.copy(
+            searchQuery = "",
+            selectedCategoryId = null,
+            onlyOffline = false,
+            onlyBookmarked = false
+        )
     }
 
     fun toggleOffline(row: LibraryPaperRow) {

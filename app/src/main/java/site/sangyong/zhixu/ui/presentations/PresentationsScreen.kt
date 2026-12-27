@@ -1,8 +1,13 @@
 package site.sangyong.zhixu.ui.presentations
 
 import android.content.Intent
+import android.view.HapticFeedbackConstants
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -16,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -26,6 +32,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -48,11 +57,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -79,10 +95,12 @@ import com.composables.icons.lucide.Play
 import com.composables.icons.lucide.Plus
 import com.composables.icons.lucide.Presentation
 import com.composables.icons.lucide.RefreshCw
+import com.composables.icons.lucide.Search
 import com.composables.icons.lucide.Share2
 import com.composables.icons.lucide.SlidersHorizontal
 import com.composables.icons.lucide.Trash2
 import com.composables.icons.lucide.X
+import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.roundToInt
 import site.sangyong.zhixu.core.theme.ZhixuColors
@@ -92,6 +110,7 @@ import site.sangyong.zhixu.core.ui.ZhixuFormatBadge
 import site.sangyong.zhixu.core.ui.ZhixuHairline
 import site.sangyong.zhixu.core.ui.ZhixuIconButton
 import site.sangyong.zhixu.core.ui.ZhixuLightButton
+import site.sangyong.zhixu.core.ui.ZhixuLivePulseDot
 import site.sangyong.zhixu.core.ui.ZhixuPresentationsSkeleton
 import site.sangyong.zhixu.core.ui.ZhixuPrimaryButton
 import site.sangyong.zhixu.data.prefs.DeckPreviewMode
@@ -114,14 +133,44 @@ fun PresentationsScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
     val listState = rememberLazyListState()
+    val focusManager = LocalFocusManager.current
+    val view = LocalView.current
+    val searchFocusRequester = remember { FocusRequester() }
     var kindFilter by remember { mutableStateOf("all") } // "all" | "published" | "draft"
+    var showSearchBar by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
     val hasDrafts = remember(state.items) { state.items.any { it.kind == "draft" } }
     val hasPublished = remember(state.items) { state.items.any { it.kind == "published" } }
-    val filteredItems = remember(state.items, kindFilter, hasDrafts, hasPublished) {
-        if (!(hasDrafts && hasPublished) || kindFilter == "all") {
+    val filteredItems = remember(state.items, kindFilter, hasDrafts, hasPublished, searchQuery) {
+        val byKind = if (!(hasDrafts && hasPublished) || kindFilter == "all") {
             state.items
         } else {
             state.items.filter { it.kind == kindFilter }
+        }
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) byKind else byKind.filter {
+            it.title.lowercase().contains(q) ||
+                it.topic.lowercase().contains(q) ||
+                it.statusLabel.lowercase().contains(q)
+        }
+    }
+
+    LaunchedEffect(showSearchBar) {
+        if (showSearchBar) {
+            runCatching { searchFocusRequester.requestFocus() }
+        } else {
+            searchQuery = ""
+        }
+    }
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) {
+            focusManager.clearFocus()
+        }
+    }
+    LaunchedEffect(state.notice) {
+        if (state.notice != null) {
+            delay(3200L)
+            viewModel.clearNotice()
         }
     }
 
@@ -184,24 +233,100 @@ fun PresentationsScreen(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            if (state.canImportPresentation) {
-                ZhixuPrimaryButton(
-                    onClick = {
-                        importPresentationLauncher.launch(
-                            arrayOf(
-                                "application/pdf",
-                                "application/vnd.ms-powerpoint",
-                                "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (state.items.size >= 3) {
+                    ZhixuIconButton(
+                        icon = if (showSearchBar) Lucide.X else Lucide.Search,
+                        contentDescription = if (showSearchBar) "关闭搜索" else "搜索演示文稿",
+                        tint = if (showSearchBar) ZhixuColors.CinnabarRed else ZhixuColors.InkPrimary,
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            showSearchBar = !showSearchBar
+                        }
+                    )
+                }
+                if (state.canImportPresentation) {
+                    ZhixuPrimaryButton(
+                        onClick = {
+                            importPresentationLauncher.launch(
+                                arrayOf(
+                                    "application/pdf",
+                                    "application/vnd.ms-powerpoint",
+                                    "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                                )
                             )
-                        )
-                    },
-                    enabled = !state.isImporting && !state.isMutating,
-                    chromeHeight = 34.dp,
-                    contentPadding = PaddingValues(horizontal = 12.dp)
+                        },
+                        enabled = !state.isImporting && !state.isMutating,
+                        chromeHeight = 34.dp,
+                        contentPadding = PaddingValues(horizontal = 12.dp)
+                    ) {
+                        Icon(Lucide.Plus, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("导入演示", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showSearchBar,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            val searchShape = RoundedCornerShape(14.dp)
+            Surface(
+                shape = searchShape,
+                color = ZhixuColors.SheetWhite,
+                border = BorderStroke(0.6.dp, ZhixuColors.Hairline),
+                shadowElevation = 0.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 6.dp)
+                    .height(40.dp)
+                    .shadow(1.5.dp, searchShape, ambientColor = ZhixuColors.ShadowAmbient, spotColor = ZhixuColors.ShadowSpot)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Lucide.Plus, contentDescription = null, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("导入演示", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Icon(Lucide.Search, contentDescription = null, tint = ZhixuColors.InkMuted, modifier = Modifier.size(15.dp))
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        if (searchQuery.isEmpty()) {
+                            Text("搜索标题、主题或状态…", fontSize = 13.sp, color = ZhixuColors.InkSubtle)
+                        }
+                        BasicTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 13.sp,
+                                color = ZhixuColors.InkPrimary
+                            ),
+                            cursorBrush = SolidColor(ZhixuColors.CinnabarRed),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(searchFocusRequester)
+                        )
+                    }
+                    if (searchQuery.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .clickable { searchQuery = "" },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Lucide.X, contentDescription = "清除搜索", tint = ZhixuColors.InkMuted, modifier = Modifier.size(14.dp))
+                        }
+                    }
                 }
             }
         }
@@ -221,7 +346,10 @@ fun PresentationsScreen(
                         border = BorderStroke(0.6.dp, if (selected) ZhixuColors.InkPrimary else ZhixuColors.Hairline),
                         modifier = Modifier
                             .clip(CircleShape)
-                            .clickable { kindFilter = key }
+                            .clickable {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                kindFilter = key
+                            }
                     ) {
                         Text(
                             text = label,
@@ -428,7 +556,7 @@ fun PresentationsScreen(
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                                                 ) {
-                                                    Box(Modifier.size(6.dp).clip(CircleShape).background(ZhixuColors.LiveGreen))
+                                                    ZhixuLivePulseDot(color = ZhixuColors.LiveGreen, size = 6.dp)
                                                     Text(
                                                         text = "电脑播放中 · 第 ${item.liveSession.page + 1}/${item.liveSession.total} 页",
                                                         fontSize = 11.sp,

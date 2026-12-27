@@ -1,5 +1,6 @@
 package site.sangyong.zhixu.ui.library
 
+import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,6 +29,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -54,6 +57,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -65,6 +69,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.composables.icons.lucide.ArrowDown
 import com.composables.icons.lucide.ArrowUp
+import com.composables.icons.lucide.ArrowUpDown
 import com.composables.icons.lucide.BookmarkCheck
 import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.CircleAlert
@@ -77,6 +82,7 @@ import com.composables.icons.lucide.Search
 import com.composables.icons.lucide.SlidersHorizontal
 import com.composables.icons.lucide.Trash2
 import com.composables.icons.lucide.X
+import kotlinx.coroutines.delay
 import site.sangyong.zhixu.core.theme.ZhixuColors
 import site.sangyong.zhixu.core.theme.ZhixuSerif
 import site.sangyong.zhixu.core.ui.ZhixuCard
@@ -85,6 +91,7 @@ import site.sangyong.zhixu.core.ui.ZhixuIconButton
 import site.sangyong.zhixu.core.ui.ZhixuLibrarySkeleton
 import site.sangyong.zhixu.core.ui.ZhixuLightButton
 import site.sangyong.zhixu.core.ui.ZhixuPrimaryButton
+import site.sangyong.zhixu.core.ui.ZhixuReadingProgressBar
 import site.sangyong.zhixu.data.model.CategoryDto
 import site.sangyong.zhixu.data.model.PaperDto
 import site.sangyong.zhixu.ui.home.PaperThumbnailBox
@@ -102,10 +109,29 @@ fun LibraryScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val listState = rememberLazyListState()
     val focusManager = LocalFocusManager.current
-    val filtered = remember(state.allPapers, state.selectedCategoryId, state.searchQuery) {
+    val view = LocalView.current
+    var sortMenuExpanded by remember { mutableStateOf(false) }
+    val filtered = remember(
+        state.allPapers,
+        state.selectedCategoryId,
+        state.searchQuery,
+        state.onlyOffline,
+        state.onlyBookmarked,
+        state.sortMode
+    ) {
         state.filteredPapers
     }
-    val hasActiveFilter = state.searchQuery.isNotBlank() || state.selectedCategoryId != null
+    val hasActiveFilter = state.searchQuery.isNotBlank() ||
+        state.selectedCategoryId != null ||
+        state.onlyOffline ||
+        state.onlyBookmarked
+
+    LaunchedEffect(state.notice) {
+        if (state.notice != null) {
+            delay(3200L)
+            viewModel.clearNotice()
+        }
+    }
 
     LaunchedEffect(scrollToTopNonce) {
         if (scrollToTopNonce > 0) {
@@ -249,21 +275,30 @@ fun LibraryScreen(
                     CategoryChip(
                         label = "全部 ${state.allPapers.size}",
                         selected = state.selectedCategoryId == null,
-                        onClick = { viewModel.selectCategory(null) }
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            viewModel.selectCategory(null)
+                        }
                     )
                 }
                 items(state.categories, key = { it.id }) { cat ->
                     CategoryChip(
                         label = cat.name,
                         selected = state.selectedCategoryId == cat.id,
-                        onClick = { viewModel.selectCategory(cat.id) }
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            viewModel.selectCategory(cat.id)
+                        }
                     )
                 }
                 item {
                     CategoryChip(
                         label = "未分类",
                         selected = state.selectedCategoryId == "__uncategorized__",
-                        onClick = { viewModel.selectCategory("__uncategorized__") }
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            viewModel.selectCategory("__uncategorized__")
+                        }
                     )
                 }
                 item {
@@ -282,6 +317,142 @@ fun LibraryScreen(
                         ) {
                             Icon(Lucide.SlidersHorizontal, contentDescription = null, tint = ZhixuColors.InkMuted, modifier = Modifier.size(12.dp))
                             Text("管理分类", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = ZhixuColors.InkPrimary)
+                        }
+                    }
+                }
+            }
+
+            // Quick filter & sort bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = if (state.onlyOffline) ZhixuColors.RedWash else ZhixuColors.SheetWhite,
+                    border = BorderStroke(
+                        0.6.dp,
+                        if (state.onlyOffline) ZhixuColors.RedWashBorder else ZhixuColors.Hairline
+                    ),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            viewModel.toggleOnlyOffline()
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            Lucide.FileCheck,
+                            contentDescription = null,
+                            tint = if (state.onlyOffline) ZhixuColors.CinnabarRed else ZhixuColors.InkMuted,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Text(
+                            text = "仅离线",
+                            fontSize = 11.5.sp,
+                            fontWeight = if (state.onlyOffline) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (state.onlyOffline) ZhixuColors.CinnabarRed else ZhixuColors.InkPrimary
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = if (state.onlyBookmarked) ZhixuColors.RedWash else ZhixuColors.SheetWhite,
+                    border = BorderStroke(
+                        0.6.dp,
+                        if (state.onlyBookmarked) ZhixuColors.RedWashBorder else ZhixuColors.Hairline
+                    ),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            viewModel.toggleOnlyBookmarked()
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            Lucide.BookmarkCheck,
+                            contentDescription = null,
+                            tint = if (state.onlyBookmarked) ZhixuColors.CinnabarRed else ZhixuColors.InkMuted,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Text(
+                            text = "仅收藏",
+                            fontSize = 11.5.sp,
+                            fontWeight = if (state.onlyBookmarked) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (state.onlyBookmarked) ZhixuColors.CinnabarRed else ZhixuColors.InkPrimary
+                        )
+                    }
+                }
+
+                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                    Surface(
+                        shape = CircleShape,
+                        color = ZhixuColors.SheetWhite,
+                        border = BorderStroke(0.6.dp, ZhixuColors.Hairline),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { sortMenuExpanded = true }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Lucide.ArrowUpDown, contentDescription = null, tint = ZhixuColors.InkMuted, modifier = Modifier.size(12.dp))
+                            Text(
+                                text = state.sortMode.label,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = ZhixuColors.InkPrimary
+                            )
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = sortMenuExpanded,
+                        onDismissRequest = { sortMenuExpanded = false },
+                        containerColor = ZhixuColors.SheetWhite
+                    ) {
+                        LibrarySortMode.entries.forEach { mode ->
+                            val isSelected = state.sortMode == mode
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = mode.label,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (isSelected) ZhixuColors.CinnabarRed else ZhixuColors.InkPrimary
+                                    )
+                                },
+                                trailingIcon = if (isSelected) {
+                                    {
+                                        Icon(
+                                            Lucide.Check,
+                                            contentDescription = null,
+                                            tint = ZhixuColors.CinnabarRed,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                } else null,
+                                onClick = {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    viewModel.setSortMode(mode)
+                                    sortMenuExpanded = false
+                                }
+                            )
                         }
                     }
                 }
@@ -365,10 +536,7 @@ fun LibraryScreen(
                                     Text("尝试切换分类筛选，或点击右上角「导入 PDF」从本机/微信添加论文。", style = MaterialTheme.typography.bodySmall)
                                     if (hasActiveFilter) {
                                         ZhixuLightButton(
-                                            onClick = {
-                                                viewModel.updateSearchQuery("")
-                                                viewModel.selectCategory(null)
-                                            },
+                                            onClick = { viewModel.clearAllFilters() },
                                             activeTint = true,
                                             chromeHeight = 32.dp
                                         ) {
@@ -424,18 +592,42 @@ fun LibraryScreen(
                                             }
                                         }
 
-                                        Text(
-                                            text = buildString {
-                                                append("${row.categoryName} · 第 $page/${row.paper.pages} 页")
-                                                if (row.paper.noteCount > 0) {
-                                                    append(" · ${row.paper.noteCount} 条批注")
-                                                }
-                                            },
-                                            fontSize = 12.sp,
-                                            color = ZhixuColors.InkMuted,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = buildString {
+                                                    append("${row.categoryName} · 第 $page/${row.paper.pages} 页")
+                                                    if (row.paper.noteCount > 0) {
+                                                        append(" · ${row.paper.noteCount} 条批注")
+                                                    }
+                                                },
+                                                fontSize = 12.sp,
+                                                color = ZhixuColors.InkMuted,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            if (row.paper.pages > 1 && row.paper.reading != null && page >= row.paper.pages) {
+                                                Text(
+                                                    text = "· 已读完",
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = ZhixuColors.LiveGreen,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                        if (row.paper.pages > 1 && row.paper.reading != null) {
+                                            val prog = (page.toFloat() / row.paper.pages).coerceIn(0f, 1f)
+                                            ZhixuReadingProgressBar(
+                                                progress = prog,
+                                                height = 2.5.dp,
+                                                fillColor = if (page >= row.paper.pages) ZhixuColors.LiveGreen else ZhixuColors.CinnabarRed,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
 
                                         if (row.paper.sources.isNotEmpty()) {
                                             Text(
@@ -453,7 +645,10 @@ fun LibraryScreen(
                                         modifier = Modifier
                                             .size(48.dp)
                                             .clip(CircleShape)
-                                            .clickable(enabled = !isBusy) { viewModel.toggleOffline(row) },
+                                            .clickable(enabled = !isBusy) {
+                                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                viewModel.toggleOffline(row)
+                                            },
                                         contentAlignment = Alignment.Center
                                     ) {
                                         if (isBusy) {

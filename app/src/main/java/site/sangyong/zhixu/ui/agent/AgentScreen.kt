@@ -6,13 +6,17 @@ import android.net.Uri
 import android.view.HapticFeedbackConstants
 import android.webkit.MimeTypeMap
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +34,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -130,6 +135,7 @@ import site.sangyong.zhixu.core.ui.ZhixuCard
 import site.sangyong.zhixu.core.ui.ZhixuHairline
 import site.sangyong.zhixu.core.ui.ZhixuIconButton
 import site.sangyong.zhixu.core.ui.ZhixuLightButton
+import site.sangyong.zhixu.core.ui.ZhixuLivePulseDot
 import site.sangyong.zhixu.core.ui.ZhixuPrimaryButton
 import site.sangyong.zhixu.data.cache.OfflineCacheManager
 import site.sangyong.zhixu.data.model.AgentContextWindowDto
@@ -400,64 +406,76 @@ fun AgentScreen(
 
         // 2. Notice / Error Banners
         val notice = state.noticeMessage
-        if (!notice.isNullOrBlank()) {
-            Surface(
-                color = ZhixuColors.LiveGreenWash,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 7.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+        androidx.compose.animation.AnimatedVisibility(
+            visible = !notice.isNullOrBlank(),
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Surface(
+                    color = ZhixuColors.LiveGreenWash,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(notice, fontSize = 12.sp, color = ZhixuColors.LiveGreen, modifier = Modifier.weight(1f))
-                    Icon(
-                        Lucide.X,
-                        contentDescription = "关闭提示",
-                        tint = ZhixuColors.LiveGreen,
+                    Row(
                         modifier = Modifier
-                            .size(16.dp)
-                            .clickable { coordinator.clearNotice() }
-                    )
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 7.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(notice.orEmpty(), fontSize = 12.sp, color = ZhixuColors.LiveGreen, modifier = Modifier.weight(1f))
+                        Icon(
+                            Lucide.X,
+                            contentDescription = "关闭提示",
+                            tint = ZhixuColors.LiveGreen,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .clickable { coordinator.clearNotice() }
+                        )
+                    }
                 }
+                ZhixuHairline()
             }
-            ZhixuHairline()
         }
 
         val err = state.errorMessage
-        if (!err.isNullOrBlank()) {
-            Surface(
-                color = ZhixuColors.RedWash,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+        androidx.compose.animation.AnimatedVisibility(
+            visible = !err.isNullOrBlank(),
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Surface(
+                    color = ZhixuColors.RedWash,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Lucide.CircleAlert, contentDescription = null, tint = ZhixuColors.CinnabarRed, modifier = Modifier.size(15.dp))
-                        Text(err, fontSize = 12.sp, color = ZhixuColors.CinnabarRed)
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Lucide.CircleAlert, contentDescription = null, tint = ZhixuColors.CinnabarRed, modifier = Modifier.size(15.dp))
+                            Text(err.orEmpty(), fontSize = 12.sp, color = ZhixuColors.CinnabarRed)
+                        }
+                        Icon(
+                            Lucide.X,
+                            contentDescription = "关闭错误",
+                            tint = ZhixuColors.CinnabarRed,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .clickable { coordinator.clearError() }
+                        )
                     }
-                    Icon(
-                        Lucide.X,
-                        contentDescription = "关闭错误",
-                        tint = ZhixuColors.CinnabarRed,
-                        modifier = Modifier
-                            .size(16.dp)
-                            .clickable { coordinator.clearError() }
-                    )
                 }
+                ZhixuHairline()
             }
-            ZhixuHairline()
         }
 
         // 3. Editorial Conversation Stream (bubble-free AI turns on warm paper)
@@ -607,33 +625,77 @@ fun AgentScreen(
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 12.dp)
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = ZhixuColors.SheetWhite,
-                    border = BorderStroke(0.8.dp, ZhixuColors.ButtonBorder),
-                    modifier = Modifier
-                        .size(36.dp)
-                        .shadow(
-                            elevation = 4.dp,
-                            shape = CircleShape,
-                            ambientColor = ZhixuColors.ShadowAmbient,
-                            spotColor = ZhixuColors.ShadowSpot
-                        )
-                        .clip(CircleShape)
-                        .clickable {
-                            scope.launch {
-                                autoScrollEnabled = true
-                                scrollToConversationBottom(animate = true)
+                val isStreamingNow = state.latestTask?.state == "running"
+                if (isStreamingNow) {
+                    Surface(
+                        shape = CircleShape,
+                        color = ZhixuColors.SheetWhite,
+                        border = BorderStroke(0.8.dp, ZhixuColors.RedWashBorder),
+                        modifier = Modifier
+                            .height(34.dp)
+                            .shadow(
+                                elevation = 4.dp,
+                                shape = CircleShape,
+                                ambientColor = ZhixuColors.ShadowAmbient,
+                                spotColor = ZhixuColors.ShadowSpot
+                            )
+                            .clip(CircleShape)
+                            .clickable {
+                                scope.launch {
+                                    autoScrollEnabled = true
+                                    scrollToConversationBottom(animate = true)
+                                }
                             }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            ZhixuLivePulseDot(color = ZhixuColors.CinnabarRed, size = 6.dp)
+                            Text(
+                                text = "新内容",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = ZhixuColors.InkPrimary
+                            )
+                            Icon(
+                                imageVector = Lucide.ArrowDown,
+                                contentDescription = "回到底部",
+                                tint = ZhixuColors.CinnabarRed,
+                                modifier = Modifier.size(14.dp)
+                            )
                         }
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Lucide.ArrowDown,
-                            contentDescription = "回到底部",
-                            tint = ZhixuColors.InkPrimary,
-                            modifier = Modifier.size(16.dp)
-                        )
+                    }
+                } else {
+                    Surface(
+                        shape = CircleShape,
+                        color = ZhixuColors.SheetWhite,
+                        border = BorderStroke(0.8.dp, ZhixuColors.ButtonBorder),
+                        modifier = Modifier
+                            .size(36.dp)
+                            .shadow(
+                                elevation = 4.dp,
+                                shape = CircleShape,
+                                ambientColor = ZhixuColors.ShadowAmbient,
+                                spotColor = ZhixuColors.ShadowSpot
+                            )
+                            .clip(CircleShape)
+                            .clickable {
+                                scope.launch {
+                                    autoScrollEnabled = true
+                                    scrollToConversationBottom(animate = true)
+                                }
+                            }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Lucide.ArrowDown,
+                                contentDescription = "回到底部",
+                                tint = ZhixuColors.InkPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -1439,7 +1501,20 @@ private fun ActiveTaskTurnBlock(
                 }
             }
 
-            if (isRunning && blocks.none { it is AgentSurfaceBlock.MarkdownProse || it is AgentSurfaceBlock.ExecutionTrace }) {
+            if (isRunning && streamingReply.isNotBlank()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    modifier = Modifier.padding(top = 2.dp)
+                ) {
+                    ZhixuLivePulseDot(color = ZhixuColors.CinnabarRed, size = 6.dp)
+                    Text(
+                        text = "正在生成…",
+                        fontSize = 12.sp,
+                        color = ZhixuColors.InkMuted
+                    )
+                }
+            } else if (isRunning && blocks.none { it is AgentSurfaceBlock.MarkdownProse || it is AgentSurfaceBlock.ExecutionTrace }) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1457,16 +1532,38 @@ private fun ActiveTaskTurnBlock(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun UserPromptBubble(text: String) {
-    Row(
+    val clipboard = LocalClipboardManager.current
+    val view = LocalView.current
+    var copied by remember(text) { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1400L)
+            copied = false
+        }
+    }
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.End
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
+        val bubbleShape = RoundedCornerShape(18.dp, 6.dp, 18.dp, 18.dp)
         Surface(
-            shape = RoundedCornerShape(18.dp, 6.dp, 18.dp, 18.dp),
+            shape = bubbleShape,
             color = ZhixuColors.PanelBg,
-            modifier = Modifier.widthIn(max = 310.dp)
+            modifier = Modifier
+                .widthIn(max = 310.dp)
+                .clip(bubbleShape)
+                .combinedClickable(
+                    onClick = {},
+                    onLongClick = {
+                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        clipboard.setText(AnnotatedString(text))
+                        copied = true
+                    }
+                )
         ) {
             Text(
                 text = text,
@@ -1474,6 +1571,20 @@ private fun UserPromptBubble(text: String) {
                 color = ZhixuColors.InkPrimary,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
             )
+        }
+        androidx.compose.animation.AnimatedVisibility(
+            visible = copied,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                modifier = Modifier.padding(end = 6.dp)
+            ) {
+                Icon(Lucide.Check, contentDescription = null, tint = ZhixuColors.LiveGreen, modifier = Modifier.size(11.dp))
+                Text("已复制", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = ZhixuColors.LiveGreen)
+            }
         }
     }
 }
@@ -1638,7 +1749,12 @@ private fun ThinTraceRail(
                 )
             }
 
-            if (expanded) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (task.activity?.waitingLong == true && isRunning) {
                     Text("模型服务仍在响应，可继续等待或点击停止。", fontSize = 11.5.sp, color = ZhixuColors.PausedAmber)
                 }
@@ -1714,6 +1830,7 @@ private fun ThinTraceRail(
                             Text(if (isCancelling) "正在停止…" else "停止任务", fontSize = 11.5.sp)
                         }
                     }
+                }
                 }
             }
         }
@@ -2203,21 +2320,46 @@ private fun EditorialComposerDock(
                     verticalAlignment = Alignment.Bottom,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // Left attachment '+' circle button
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(ZhixuColors.PanelBg)
-                            .clickable(enabled = !state.isUploadingFile) { onOpenAttachments() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Lucide.Plus,
-                            contentDescription = "添加论文、批注或文件",
-                            tint = if (state.isUploadingFile) ZhixuColors.InkSubtle else ZhixuColors.InkPrimary,
-                            modifier = Modifier.size(18.dp)
-                        )
+                    // Left attachment '+' circle button with optional count badge
+                    val attachedCount = state.attachedPapers.size +
+                        state.attachedAnnotations.size +
+                        state.attachedFiles.size +
+                        (if (state.attachedUiContext != null) 1 else 0)
+                    Box(modifier = Modifier.size(40.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(ZhixuColors.PanelBg)
+                                .clickable(enabled = !state.isUploadingFile) { onOpenAttachments() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Lucide.Plus,
+                                contentDescription = "添加论文、批注或文件",
+                                tint = if (state.isUploadingFile) ZhixuColors.InkSubtle else ZhixuColors.InkPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        if (attachedCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .offset(x = 2.dp, y = (-2).dp)
+                                    .size(16.dp)
+                                    .clip(CircleShape)
+                                    .background(ZhixuColors.CinnabarRed),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (attachedCount > 9) "9+" else "$attachedCount",
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    lineHeight = 10.sp
+                                )
+                            }
+                        }
                     }
 
                     // Borderless multi-line BasicTextField
@@ -2318,6 +2460,7 @@ private fun WebSearchToggleChip(
     interactive: Boolean,
     onClick: () -> Unit
 ) {
+    val chipView = LocalView.current
     val tint = if (enabled) ZhixuColors.CinnabarRed else ZhixuColors.InkMuted
     Surface(
         shape = CircleShape,
@@ -2325,7 +2468,10 @@ private fun WebSearchToggleChip(
         border = BorderStroke(0.7.dp, if (enabled) ZhixuColors.RedWashBorder else ZhixuColors.Hairline),
         modifier = Modifier
             .clip(CircleShape)
-            .clickable(enabled = interactive, onClick = onClick)
+            .clickable(enabled = interactive) {
+                chipView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                onClick()
+            }
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -2356,6 +2502,7 @@ private fun AttachedContextChip(
     onClick: (() -> Unit)?,
     onRemove: () -> Unit
 ) {
+    val chipView = LocalView.current
     Surface(
         shape = CircleShape,
         color = ZhixuColors.SheetWhite,
@@ -2383,7 +2530,10 @@ private fun AttachedContextChip(
                 contentDescription = "移除",
                 modifier = Modifier
                     .size(14.dp)
-                    .clickable(onClick = onRemove),
+                    .clickable {
+                        chipView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        onRemove()
+                    },
                 tint = ZhixuColors.InkMuted
             )
         }

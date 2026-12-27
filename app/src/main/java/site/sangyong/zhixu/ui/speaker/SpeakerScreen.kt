@@ -3,6 +3,7 @@ package site.sangyong.zhixu.ui.speaker
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
+import android.view.HapticFeedbackConstants
 import android.view.ViewGroup
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -112,6 +113,8 @@ import site.sangyong.zhixu.core.ui.ZhixuFormatBadge
 import site.sangyong.zhixu.core.ui.ZhixuHairline
 import site.sangyong.zhixu.core.ui.ZhixuIconButton
 import site.sangyong.zhixu.core.ui.ZhixuLightButton
+import site.sangyong.zhixu.core.ui.ZhixuLivePulseDot
+import site.sangyong.zhixu.core.ui.ZhixuReadingProgressBar
 import site.sangyong.zhixu.data.pdf.NativePdfDocument
 import site.sangyong.zhixu.data.prefs.PdfColorFilterMode
 import site.sangyong.zhixu.ui.paper.JetpackNativePdfView
@@ -305,12 +308,16 @@ fun SpeakerScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(statusColor)
-                            )
+                            if (state.syncBadgeMode == SyncBadgeMode.LIVE) {
+                                ZhixuLivePulseDot(color = statusColor, size = 7.dp)
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(statusColor)
+                                )
+                            }
                             Text(
                                 text = statusText,
                                 fontSize = 12.sp,
@@ -817,7 +824,10 @@ fun SpeakerScreen(
                         .padding(end = 12.dp, bottom = 12.dp)
                         .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                         .clip(CircleShape)
-                        .clickable { viewModel.resumeFollowingDesktop() },
+                        .clickable {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            viewModel.resumeFollowingDesktop()
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     Surface(
@@ -846,10 +856,15 @@ fun SpeakerScreen(
         // 5. Disciplined Bottom Bar: ONLY Prev / Dual Page Counter / Next (hidden in independent HTML mode)
         val hideBottomBarForIndependentHtml = state.isHtmlMode && state.isEffectivelyIndependent
         if (!hideBottomBarForIndependentHtml) {
-        ZhixuHairline()
         val isIndependentPdf = state.isPdfMode && state.isEffectivelyIndependent
         val currentIdx = if (isIndependentPdf) state.documentPage - 1 else state.localSlideIndex
         val totalCnt = if (isIndependentPdf) (state.selectedSource?.pages ?: 1) else state.totalSlides
+
+        ZhixuReadingProgressBar(
+            progress = ((currentIdx + 1).toFloat() / totalCnt.coerceAtLeast(1)).coerceIn(0f, 1f),
+            height = 2.dp,
+            modifier = Modifier.fillMaxWidth()
+        )
 
         var pulseTarget by remember { mutableStateOf(false) }
         LaunchedEffect(state.counterPulseNonce) {
@@ -875,7 +890,10 @@ fun SpeakerScreen(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             ZhixuLightButton(
-                onClick = { viewModel.movePage(-1) },
+                onClick = {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    viewModel.movePage(-1)
+                },
                 enabled = currentIdx > 0,
                 chromeHeight = 38.dp,
                 contentPadding = PaddingValues(horizontal = 11.dp)
@@ -912,7 +930,10 @@ fun SpeakerScreen(
             }
 
             ZhixuLightButton(
-                onClick = { viewModel.movePage(+1) },
+                onClick = {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    viewModel.movePage(+1)
+                },
                 enabled = currentIdx < totalCnt - 1,
                 chromeHeight = 38.dp,
                 contentPadding = PaddingValues(horizontal = 11.dp)

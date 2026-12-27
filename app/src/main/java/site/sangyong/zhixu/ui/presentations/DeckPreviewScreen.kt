@@ -1,6 +1,7 @@
 package site.sangyong.zhixu.ui.presentations
 
 import android.graphics.Bitmap
+import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -31,6 +32,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -38,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -74,6 +78,7 @@ import site.sangyong.zhixu.core.theme.ZhixuColors
 import site.sangyong.zhixu.core.ui.ZhixuHairline
 import site.sangyong.zhixu.core.ui.ZhixuIconButton
 import site.sangyong.zhixu.core.ui.ZhixuLightButton
+import site.sangyong.zhixu.core.ui.ZhixuReadingProgressBar
 import site.sangyong.zhixu.data.pdf.NativePdfDocument
 import site.sangyong.zhixu.data.prefs.AppSettings
 import site.sangyong.zhixu.data.prefs.PdfPagingMode
@@ -122,6 +127,7 @@ fun DeckPreviewScreen(
     var requestedZoom by remember(pdfFilePath) { mutableStateOf<Float?>(null) }
     var zoomRequestNonce by remember(pdfFilePath) { mutableIntStateOf(0) }
     var showSettingsSheet by remember { mutableStateOf(false) }
+    var showPageJumpSheet by remember { mutableStateOf(false) }
     var activeZoomState by remember(pdfFilePath) { mutableStateOf<ZoomableState?>(null) }
     val density = LocalDensity.current
     val pageAspects = remember(pdfFilePath) { mutableStateMapOf<Int, Float>() }
@@ -347,7 +353,11 @@ fun DeckPreviewScreen(
             }
         }
 
-        ZhixuHairline()
+        ZhixuReadingProgressBar(
+            progress = (currentPage.toFloat() / totalPages.coerceAtLeast(1)).coerceIn(0f, 1f),
+            height = 2.5.dp,
+            modifier = Modifier.fillMaxWidth()
+        )
 
         Row(
             modifier = Modifier
@@ -361,6 +371,7 @@ fun DeckPreviewScreen(
             ZhixuLightButton(
                 onClick = {
                     if (currentPage > 1) {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         currentPage--
                         programmaticNonce++
                     }
@@ -373,16 +384,33 @@ fun DeckPreviewScreen(
                 Text("上一页", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
 
-            Text(
-                text = "第 $currentPage / $totalPages 页",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                color = ZhixuColors.InkPrimary
-            )
+            if (totalPages > 1) {
+                ZhixuLightButton(
+                    onClick = { showPageJumpSheet = true },
+                    softBackground = true,
+                    chromeHeight = 36.dp,
+                    contentPadding = PaddingValues(horizontal = 12.dp)
+                ) {
+                    Text(
+                        text = "第 $currentPage / $totalPages 页",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = ZhixuColors.InkPrimary
+                    )
+                }
+            } else {
+                Text(
+                    text = "第 $currentPage / $totalPages 页",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = ZhixuColors.InkPrimary
+                )
+            }
 
             ZhixuLightButton(
                 onClick = {
                     if (currentPage < totalPages) {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         currentPage++
                         programmaticNonce++
                     }
@@ -393,6 +421,60 @@ fun DeckPreviewScreen(
             ) {
                 Text("下一页", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 Icon(Lucide.ChevronRight, contentDescription = null, modifier = Modifier.size(15.dp))
+            }
+        }
+    }
+
+    if (showPageJumpSheet && totalPages > 1) {
+        val jumpSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        var scrubPage by remember(currentPage) { mutableFloatStateOf(currentPage.toFloat()) }
+        val scrubInt = scrubPage.roundToInt().coerceIn(1, totalPages)
+        ModalBottomSheet(
+            onDismissRequest = { showPageJumpSheet = false },
+            sheetState = jumpSheetState,
+            containerColor = ZhixuColors.PaperBg
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("快速跳页", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "第 $scrubInt / $totalPages 页（${((scrubInt * 100f) / totalPages).roundToInt()}%）",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ZhixuColors.CinnabarRed
+                    )
+                }
+                Slider(
+                    value = scrubPage,
+                    onValueChange = { next ->
+                        val prevInt = scrubPage.roundToInt()
+                        scrubPage = next
+                        if (next.roundToInt() != prevInt) {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        }
+                    },
+                    valueRange = 1f..totalPages.toFloat(),
+                    onValueChangeFinished = {
+                        val target = scrubPage.roundToInt().coerceIn(1, totalPages)
+                        currentPage = target
+                        programmaticNonce++
+                    },
+                    colors = SliderDefaults.colors(
+                        thumbColor = ZhixuColors.CinnabarRed,
+                        activeTrackColor = ZhixuColors.CinnabarRed,
+                        inactiveTrackColor = ZhixuColors.PanelBg
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }

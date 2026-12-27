@@ -44,9 +44,10 @@ import site.sangyong.zhixu.data.repository.ParsedApiError
 import site.sangyong.zhixu.data.repository.ZhixuGateway
 import site.sangyong.zhixu.ui.agent.AgentSessionCoordinator
 import site.sangyong.zhixu.ui.library.LibraryController
+import site.sangyong.zhixu.ui.library.LibrarySortMode
 import site.sangyong.zhixu.ui.login.LoginController
 
-private class FakeZhixuGateway : ZhixuGateway {
+private open class FakeZhixuGateway : ZhixuGateway {
     override val appSettingsFlow: Flow<AppSettings> = MutableStateFlow(AppSettings())
     override val builtinFontSpFlow: Flow<Float> = MutableStateFlow(19f)
 
@@ -230,5 +231,79 @@ class SharedDomainControllersTest {
 
         assertNull(coordinator.uiState.value.liveSurfaceStatuses["task_kmp_1_research"])
         assertNotNull(coordinator.uiState.value.liveSurfaces["task_kmp_1_research"])
+    }
+
+    @Test
+    fun libraryControllerFiltersAndSortsPapers() = runTest {
+        val fake = object : FakeZhixuGateway() {
+            override suspend fun getReadingOverview(): ReadingOverviewResponse = ReadingOverviewResponse(
+                categories = listOf(CategoryDto(id = "c1", name = "LLM")),
+                papers = listOf(
+                    PaperDto(
+                        id = "p1",
+                        title = "Zeta Paper",
+                        categoryId = "c1",
+                        fileUrl = "/p1.pdf",
+                        created = 100.0,
+                        noteCount = 2,
+                        bookmarked = true,
+                        reading = site.sangyong.zhixu.data.model.ReadingStateDto(page = 2, lastRead = 500.0)
+                    ),
+                    PaperDto(
+                        id = "p2",
+                        title = "Alpha Paper",
+                        categoryId = "c1",
+                        fileUrl = "/p2.pdf",
+                        created = 300.0,
+                        noteCount = 8,
+                        bookmarked = false,
+                        reading = site.sangyong.zhixu.data.model.ReadingStateDto(page = 1, lastRead = 200.0)
+                    ),
+                    PaperDto(
+                        id = "p3",
+                        title = "Beta Paper",
+                        categoryId = null,
+                        fileUrl = "/p3.pdf",
+                        created = 200.0,
+                        noteCount = 1,
+                        bookmarked = true
+                    )
+                )
+            )
+
+            override suspend fun isPaperOffline(paperId: String): Boolean = paperId == "p2" || paperId == "p3"
+        }
+        val testDispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)
+        val library = LibraryController(fake, this, computeDispatcher = testDispatcher)
+        advanceUntilIdle()
+
+        // Default RECENT_READ
+        assertEquals(listOf("p1", "p2", "p3"), library.uiState.value.filteredPapers.map { it.paper.id })
+
+        // NEWEST
+        library.setSortMode(LibrarySortMode.NEWEST)
+        assertEquals(listOf("p2", "p3", "p1"), library.uiState.value.filteredPapers.map { it.paper.id })
+
+        // TITLE
+        library.setSortMode(LibrarySortMode.TITLE)
+        assertEquals(listOf("p2", "p3", "p1"), library.uiState.value.filteredPapers.map { it.paper.id })
+
+        // MOST_NOTES
+        library.setSortMode(LibrarySortMode.MOST_NOTES)
+        assertEquals(listOf("p2", "p1", "p3"), library.uiState.value.filteredPapers.map { it.paper.id })
+
+        // Offline filter
+        library.toggleOnlyOffline()
+        assertEquals(setOf("p2", "p3"), library.uiState.value.filteredPapers.map { it.paper.id }.toSet())
+
+        // Offline + Bookmarked filter
+        library.toggleOnlyBookmarked()
+        assertEquals(listOf("p3"), library.uiState.value.filteredPapers.map { it.paper.id })
+
+        // Clear all filters keeps sort mode
+        library.clearAllFilters()
+        assertEquals(3, library.uiState.value.filteredPapers.size)
+        assertFalse(library.uiState.value.onlyOffline)
+        assertFalse(library.uiState.value.onlyBookmarked)
     }
 }

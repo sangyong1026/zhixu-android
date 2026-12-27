@@ -651,6 +651,10 @@ class PaperReaderViewModel(
         viewModelScope.launch { repo.prefs.setPdfColorFilterMode(mode) }
     }
 
+    fun setKeepScreenOn(enabled: Boolean) {
+        viewModelScope.launch { repo.prefs.setKeepScreenOn(enabled) }
+    }
+
     private fun scheduleProgressSync() {
         saveJob?.cancel()
         saveJob = viewModelScope.launch {

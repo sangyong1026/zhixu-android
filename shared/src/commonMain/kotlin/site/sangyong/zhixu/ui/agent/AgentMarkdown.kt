@@ -30,9 +30,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,10 +43,13 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -402,7 +408,7 @@ private fun RichInlineTextInner(
 
     val cinnabarRed = ZhixuColors.CinnabarRed
     val panelBg = ZhixuColors.PanelBg
-    val annotated = remember(inlines, inlineContentMap, formatBareMathScripts, style.fontSize, cinnabarRed, panelBg) {
+    val annotated = remember(inlines, inlineContentMap, resolvedBitmaps, formatBareMathScripts, style.fontSize, cinnabarRed, panelBg) {
         var mathIdx = 0
         val scriptSize = (
             if (style.fontSize != androidx.compose.ui.unit.TextUnit.Unspecified) {
@@ -499,7 +505,7 @@ private fun RichInlineTextInner(
                         }
                     }
                     is MarkdownInline.Math -> {
-                        val bmp = renderPlatformLatexImage(item.latex, inlineTextPx, colorArgb)
+                        val bmp = resolvedBitmaps[item.latex]
                         if (bmp != null) {
                             val key = "math_${mathIdx++}"
                             appendInlineContent(key, alternateText = item.latex)
@@ -534,6 +540,14 @@ private fun RichInlineTextInner(
 @Composable
 private fun MarkdownCodeCard(language: String, code: String) {
     val clipboard = LocalClipboardManager.current
+    val haptic = LocalHapticFeedback.current
+    var copied by remember(code) { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1600L)
+            copied = false
+        }
+    }
     val shape = RoundedCornerShape(12.dp)
     Surface(
         shape = shape,
@@ -560,16 +574,31 @@ private fun MarkdownCodeCard(language: String, code: String) {
                     fontWeight = FontWeight.SemiBold,
                     color = ZhixuColors.InkMuted
                 )
+                val copyTint = if (copied) ZhixuColors.LiveGreen else ZhixuColors.InkMuted
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
-                        .clickable { clipboard.setText(AnnotatedString(code)) }
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            clipboard.setText(AnnotatedString(code))
+                            copied = true
+                        }
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(Lucide.Copy, contentDescription = "复制代码", modifier = Modifier.size(12.dp), tint = ZhixuColors.InkMuted)
-                    Text("复制", fontSize = 11.sp, color = ZhixuColors.InkMuted)
+                    Icon(
+                        imageVector = if (copied) Lucide.Check else Lucide.Copy,
+                        contentDescription = if (copied) "已复制" else "复制代码",
+                        modifier = Modifier.size(12.dp),
+                        tint = copyTint
+                    )
+                    Text(
+                        text = if (copied) "已复制" else "复制",
+                        fontSize = 11.sp,
+                        fontWeight = if (copied) FontWeight.SemiBold else FontWeight.Normal,
+                        color = copyTint
+                    )
                 }
             }
             Box(

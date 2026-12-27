@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -665,6 +666,62 @@ fun ZhixuPresentationsSkeleton(modifier: Modifier = Modifier) {
                     ZhixuSkeletonBlock(modifier = Modifier.fillMaxWidth(0.42f).height(12.dp), alpha = alpha)
                 }
             }
+        }
+    }
+}
+
+@Composable
+fun ZhixuLivePulseDot(
+    color: Color,
+    size: Dp = 7.dp,
+    modifier: Modifier = Modifier
+) {
+    val transition = rememberInfiniteTransition(label = "livePulse")
+    val alpha by transition.animateFloat(
+        initialValue = 1.0f,
+        targetValue = 0.35f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1000, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "livePulseAlpha"
+    )
+    Box(
+        modifier = modifier
+            .size(size)
+            .graphicsLayer { this.alpha = alpha }
+            .clip(CircleShape)
+            .background(color)
+    )
+}
+
+@Composable
+fun ZhixuReadingProgressBar(
+    progress: Float,
+    modifier: Modifier = Modifier,
+    height: Dp = 3.dp,
+    trackColor: Color = ZhixuColors.PanelBg,
+    fillColor: Color = ZhixuColors.CinnabarRed
+) {
+    val animatedProgress by animateFloatAsState(
+        targetValue = progress.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+        label = "readingProgress"
+    )
+    Box(
+        modifier = modifier
+            .height(height)
+            .clip(RoundedCornerShape(height))
+            .background(trackColor)
+    ) {
+        if (animatedProgress > 0f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(animatedProgress)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(height))
+                    .background(fillColor)
+            )
         }
     }
 }
