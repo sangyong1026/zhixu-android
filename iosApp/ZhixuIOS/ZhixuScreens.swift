@@ -159,66 +159,91 @@ struct ZhixuHomeView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                homeHeaderBar
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    if store.homeState.isLoading {
+                        ZhixuHomeSkeletonView()
+                    } else {
+                        if let err = store.homeState.error, !err.isEmpty {
+                            errorBanner(err)
+                        }
 
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 14) {
-                        if store.homeState.isLoading {
-                            ZhixuHomeSkeletonView()
-                        } else {
-                            if let err = store.homeState.error, !err.isEmpty {
-                                errorBanner(err)
-                            }
+                        if let banner = store.agentState.runningTaskSummary {
+                            ZhixuHomeAgentBanner(
+                                banner: banner,
+                                onOpen: { onOpenAgentTask(banner.taskId) },
+                                onDismiss: { store.bridge.agentCoordinator.dismissTaskBanner() }
+                            )
+                        }
 
-                            if let banner = store.agentState.runningTaskSummary {
-                                ZhixuHomeAgentBanner(
-                                    banner: banner,
-                                    onOpen: { onOpenAgentTask(banner.taskId) },
-                                    onDismiss: { store.bridge.agentCoordinator.dismissTaskBanner() }
-                                )
-                            }
+                        let sessions = store.homeState.activeSessions
+                        let hasLiveDemo = !sessions.isEmpty
+                        if !sessions.isEmpty {
+                            let safeIdx = min(max(selectedSessionIdx, 0), sessions.count - 1)
+                            livePresentationCard(sessions: sessions, selectedIndex: safeIdx)
+                        }
 
-                            let sessions = store.homeState.activeSessions
-                            let hasLiveDemo = !sessions.isEmpty
-                            if !sessions.isEmpty {
-                                let safeIdx = min(max(selectedSessionIdx, 0), sessions.count - 1)
-                                livePresentationCard(sessions: sessions, selectedIndex: safeIdx)
-                            }
+                        if let topPaper = store.homeState.continueReadingPaper {
+                            continueReadingCard(item: topPaper, hasLiveDemo: hasLiveDemo)
+                        }
 
-                            if let topPaper = store.homeState.continueReadingPaper {
-                                continueReadingCard(item: topPaper, hasLiveDemo: hasLiveDemo)
-                            }
-
-                            let topId = store.homeState.continueReadingPaper?.paper.id
-                            let otherRecent = store.homeState.recentPapers.filter { $0.paper.id != topId }
-                            if !otherRecent.isEmpty {
-                                recentPapersSection(items: otherRecent)
-                            } else if store.homeState.continueReadingPaper == nil && store.homeState.error == nil {
-                                ZhixuEditorialCard {
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        Text("资料库暂无已打开论文")
-                                            .font(.system(size: 15, weight: .semibold))
-                                            .foregroundStyle(Color.zhixuInkPrimary)
-                                        Text("在电脑开启演示后此处会置顶实时讲稿入口；平时也可在资料库中阅读与离线缓存 PDF。")
-                                            .font(.system(size: 12.5))
-                                            .foregroundStyle(Color.zhixuInkMuted)
-                                    }
+                        let topId = store.homeState.continueReadingPaper?.paper.id
+                        let otherRecent = store.homeState.recentPapers.filter { $0.paper.id != topId }
+                        if !otherRecent.isEmpty {
+                            recentPapersSection(items: otherRecent)
+                        } else if store.homeState.continueReadingPaper == nil && store.homeState.error == nil {
+                            ZhixuEditorialCard {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("资料库暂无已打开论文")
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(Color.zhixuInkPrimary)
+                                    Text("在电脑开启演示后此处会置顶实时讲稿入口；平时也可在资料库中阅读与离线缓存 PDF。")
+                                        .font(.system(size: 12.5))
+                                        .foregroundStyle(Color.zhixuInkMuted)
                                 }
                             }
                         }
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 10)
-                    .padding(.bottom, 24)
                 }
-                .refreshable {
-                    store.bridge.homeController.refresh(initial: false)
-                    try? await Task.sleep(nanoseconds: 450_000_000)
-                }
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+                .padding(.bottom, 24)
             }
             .background(Color.zhixuPaperBg.ignoresSafeArea())
-            .toolbar(.hidden, for: .navigationBar)
+            .refreshable {
+                store.bridge.homeController.refresh(initial: false)
+                try? await Task.sleep(nanoseconds: 450_000_000)
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                homeLeadingBrandItem
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        showSettingsSheet = true
+                    } label: {
+                        Image(systemName: "gearshape")
+                            .foregroundStyle(Color.zhixuInkPrimary)
+                    }
+                    .accessibilityLabel("应用设置")
+
+                    Button {
+                        showAccountSheet = true
+                    } label: {
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(store.homeState.error == nil ? Color.zhixuLiveGreen : Color.zhixuPausedAmber)
+                                .frame(width: 7, height: 7)
+                            Text(store.homeState.username.isEmpty ? "我的账号" : store.homeState.username)
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(Color.zhixuInkPrimary)
+                                .lineLimit(1)
+                                .frame(maxWidth: 96, alignment: .leading)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                    }
+                    .accessibilityLabel("我的账号")
+                }
+            }
             .navigationDestination(for: PaperRoute.self) { route in
                 ZhixuPdfReaderView(store: store, route: route)
             }
@@ -231,64 +256,28 @@ struct ZhixuHomeView: View {
         }
     }
 
-    private var homeHeaderBar: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 10) {
-                ZhixuBrandBadge(width: 30)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("知序")
-                        .font(.zhixuSerif(21, weight: .bold))
-                        .foregroundStyle(Color.zhixuInkPrimary)
-                    Text("研究阅读与随身讲稿")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Color.zhixuInkMuted)
-                }
+    private var homeBrandLabel: some View {
+        HStack(spacing: 8) {
+            ZhixuBrandBadge(width: 26)
+            Text("知序")
+                .font(.zhixuSerif(19, weight: .bold))
+                .foregroundStyle(Color.zhixuInkPrimary)
+        }
+        .fixedSize()
+    }
+
+    @ToolbarContentBuilder
+    private var homeLeadingBrandItem: some ToolbarContent {
+        if #available(iOS 26.0, *) {
+            ToolbarItem(placement: .topBarLeading) {
+                homeBrandLabel
             }
-
-            Spacer()
-
-            HStack(spacing: 6) {
-                Button {
-                    showSettingsSheet = true
-                } label: {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(Color.zhixuInkPrimary)
-                        .frame(width: 36, height: 36)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("应用设置")
-
-                Button {
-                    showAccountSheet = true
-                } label: {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(store.homeState.error == nil ? Color.zhixuLiveGreen : Color.zhixuPausedAmber)
-                            .frame(width: 7, height: 7)
-                        Text(store.homeState.username.isEmpty ? "我的账号" : store.homeState.username)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(Color.zhixuInkPrimary)
-                            .lineLimit(1)
-                            .frame(maxWidth: 104, alignment: .leading)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 7)
-                    .background(Color.zhixuSheetWhite, in: Capsule())
-                    .overlay(Capsule().stroke(Color.zhixuHairline, lineWidth: 0.7))
-                    .shadow(color: Color.black.opacity(0.05), radius: 3, x: 0, y: 1.5)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("我的账号")
+            .sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: .topBarLeading) {
+                homeBrandLabel
             }
         }
-        .padding(.leading, 18)
-        .padding(.trailing, 14)
-        .padding(.top, 6)
-        .padding(.bottom, 8)
-        .background(Color.zhixuPaperBg)
     }
 
     private func errorBanner(_ message: String) -> some View {
@@ -2300,16 +2289,12 @@ struct ZhixuLibraryView: View {
     @State private var renamingRow: LibraryPaperRow? = nil
     @State private var renameDraft = ""
     @State private var shareItem: ZhixuShareItem? = nil
-    @State private var searchBarExpanded: Bool = true
-    @State private var lastScrollY: CGFloat = 0
-    @State private var scrollAccum: CGFloat = 0
-    @State private var lastToggleUptime: TimeInterval = 0
     @FocusState private var searchFocused: Bool
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                if searchBarExpanded || searchFocused || !store.libraryState.searchQuery.isEmpty {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12, pinnedViews: [.sectionHeaders]) {
                     ZhixuInlineSearchBar(
                         text: Binding(
                             get: { store.libraryState.searchQuery },
@@ -2319,27 +2304,9 @@ struct ZhixuLibraryView: View {
                         isFocused: $searchFocused
                     )
                     .padding(.horizontal, 16)
-                    .padding(.top, 6)
-                    .padding(.bottom, 6)
-                    .background(Color.zhixuPaperBg)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                }
+                    .padding(.top, 4)
 
-                ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
-                    // Horizontal Liquid Glass Category Chips
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            categoryGlassChip(title: "全部", id: nil)
-                            ForEach(store.libraryState.categories, id: \.id) { cat in
-                                categoryGlassChip(title: cat.name, id: cat.id)
-                            }
-                            categoryGlassChip(title: "未分类", id: "__uncategorized__")
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 4)
-                    }
-
+                    Section {
                     // Active filter/sort chips (shown ONLY when non-default; 0pt height otherwise)
                     let hasActiveFilter = !store.libraryState.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
                         store.libraryState.selectedCategoryId != nil ||
@@ -2593,45 +2560,24 @@ struct ZhixuLibraryView: View {
                             }
                         }
                     }
+                    } header: {
+                        // Horizontal Liquid Glass Category Chips (pinned below translucent nav bar)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                categoryGlassChip(title: "全部", id: nil)
+                                ForEach(store.libraryState.categories, id: \.id) { cat in
+                                    categoryGlassChip(title: cat.name, id: cat.id)
+                                }
+                                categoryGlassChip(title: "未分类", id: "__uncategorized__")
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 4)
+                        }
+                    }
                 }
-                .padding(.vertical, 8)
+                .padding(.bottom, 20)
             }
             .background(Color.zhixuPaperBg.ignoresSafeArea())
-            .clipped()
-            .zhixuOnScrollOffsetY { y in
-                let now = ProcessInfo.processInfo.systemUptime
-                if now - lastToggleUptime < 0.28 {
-                    lastScrollY = max(y, 0)
-                    scrollAccum = 0
-                    return
-                }
-                if y <= 12 {
-                    if !searchBarExpanded {
-                        lastToggleUptime = now
-                        withAnimation(.easeInOut(duration: 0.2)) { searchBarExpanded = true }
-                    }
-                    lastScrollY = max(y, 0)
-                    scrollAccum = 0
-                    return
-                }
-                let delta = y - lastScrollY
-                lastScrollY = y
-                guard delta != 0 else { return }
-                if (delta > 0 && scrollAccum > 0) || (delta < 0 && scrollAccum < 0) {
-                    scrollAccum += delta
-                } else {
-                    scrollAccum = delta
-                }
-                if searchBarExpanded && y > 44 && scrollAccum >= 36 && !searchFocused && store.libraryState.searchQuery.isEmpty {
-                    lastToggleUptime = now
-                    scrollAccum = 0
-                    withAnimation(.easeInOut(duration: 0.2)) { searchBarExpanded = false }
-                } else if !searchBarExpanded && scrollAccum <= -24 {
-                    lastToggleUptime = now
-                    scrollAccum = 0
-                    withAnimation(.easeInOut(duration: 0.2)) { searchBarExpanded = true }
-                }
-            }
             .scrollDismissesKeyboard(.interactively)
             .task(id: store.libraryState.notice) {
                 guard let current = store.libraryState.notice, !current.isEmpty else { return }
@@ -2749,8 +2695,6 @@ struct ZhixuLibraryView: View {
             .sheet(item: $shareItem) { item in
                 ZhixuActivityShareSheet(items: item.items)
             }
-            }
-            .background(Color.zhixuPaperBg.ignoresSafeArea())
         }
     }
 
