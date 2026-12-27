@@ -13,6 +13,8 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.Cache
+import okhttp3.ConnectionPool
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
@@ -52,6 +54,8 @@ interface AuthStateStore {
     fun setBaseUrlSync(url: String)
     fun getCsrfToken(): String
     fun setCsrfTokenSync(token: String)
+    fun getUsername(): String? = null
+    fun setUsernameSync(username: String?) {}
     fun loadCookies(): List<StoredCookie>
     fun saveCookiesSync(cookies: List<StoredCookie>)
     fun clearAuthSync()
@@ -62,11 +66,19 @@ class PrefsAuthStateStore(
     private val prefs: AppPreferences,
     private val unauthorizedEvents: MutableSharedFlow<Unit>
 ) : AuthStateStore {
-    @Volatile
-    private var cachedBaseUrl: String = runBlocking { prefs.getBaseUrl() }
+    private val bootstrap = runBlocking { prefs.loadAuthBootstrapSnapshot() }
 
     @Volatile
-    private var cachedCsrf: String = runBlocking { prefs.getCsrfToken() }
+    private var cachedBaseUrl: String = bootstrap.baseUrl
+
+    @Volatile
+    private var cachedCsrf: String = bootstrap.csrfToken
+
+    @Volatile
+    private var cachedUsername: String? = bootstrap.username
+
+    @Volatile
+    private var initialCookies: List<StoredCookie>? = bootstrap.cookies
 
     override fun getBaseUrl(): String = cachedBaseUrl
 
@@ -83,7 +95,20 @@ class PrefsAuthStateStore(
         runBlocking { prefs.setCsrfToken(token) }
     }
 
-    override fun loadCookies(): List<StoredCookie> = runBlocking { prefs.getCookies() }
+    override fun getUsername(): String? = cachedUsername
+
+    override fun setUsernameSync(username: String?) {
+        cachedUsername = username
+    }
+
+    override fun loadCookies(): List<StoredCookie> {
+        val preloaded = initialCookies
+        if (preloaded != null) {
+            initialCookies = null
+            return preloaded
+        }
+        return runBlocking { prefs.getCookies() }
+    }
 
     override fun saveCookiesSync(cookies: List<StoredCookie>) {
         runBlocking { prefs.saveCookies(cookies) }
@@ -91,6 +116,8 @@ class PrefsAuthStateStore(
 
     override fun clearAuthSync() {
         cachedCsrf = ""
+        cachedUsername = null
+        initialCookies = null
         runBlocking { prefs.clearAuth() }
     }
 
@@ -200,6 +227,11 @@ class PersistedCookieJar(private val store: AuthStateStore) : CookieJar {
         return matched
     }
 
+    fun hasValidSessionCookie(): Boolean {
+        val now = System.currentTimeMillis()
+        return cache.values.any { it.expiresAt > now && it.name != "library_csrf" && it.value.isNotEmpty() }
+    }
+
     fun clearAll() {
         cache.clear()
         store.clearAuthSync()
@@ -261,7 +293,8 @@ class OriginAndCsrfInterceptor(
 }
 
 class ZhixuNetworkClient(
-    val authStore: AuthStateStore
+    val authStore: AuthStateStore,
+    cacheDir: File? = null
 ) {
     val json = Json {
         ignoreUnknownKeys = true
@@ -276,6 +309,13 @@ class ZhixuNetworkClient(
 
     val okHttpClient: OkHttpClient = OkHttpClient.Builder()
         .cookieJar(cookieJar)
+        .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
+        .retryOnConnectionFailure(true)
+        .apply {
+            if (cacheDir != null) {
+                cache(Cache(File(cacheDir, "http_cache"), 50L * 1024L * 1024L))
+            }
+        }
         .addInterceptor(DynamicBaseUrlInterceptor(authStore))
         .addInterceptor(OriginAndCsrfInterceptor(authStore, cookieJar))
         .connectTimeout(15, TimeUnit.SECONDS)

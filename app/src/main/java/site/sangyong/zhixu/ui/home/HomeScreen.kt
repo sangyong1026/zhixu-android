@@ -48,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -56,6 +57,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
 import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.ChevronRight
 import com.composables.icons.lucide.CircleAlert
@@ -101,7 +104,7 @@ fun HomeScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.refresh(initial = false)
+                viewModel.refreshIfStale()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -753,8 +756,15 @@ fun PaperThumbnailBox(
             fontWeight = FontWeight.Bold,
             color = ZhixuColors.InkSubtle
         )
+        val context = LocalContext.current
+        val imageRequest = remember(thumbnailUrl, context) {
+            ImageRequest.Builder(context)
+                .data(thumbnailUrl)
+                .precision(Precision.INEXACT)
+                .build()
+        }
         AsyncImage(
-            model = thumbnailUrl,
+            model = imageRequest,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()

@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import site.sangyong.zhixu.core.util.currentEpochMillis
 import site.sangyong.zhixu.data.model.ActiveSpeakerSession
 import site.sangyong.zhixu.data.model.PaperDto
 import site.sangyong.zhixu.data.repository.ZhixuGateway
@@ -36,10 +37,20 @@ class HomeController(
     private val _uiState = MutableStateFlow(HomeUiState())
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
+    private var lastRefreshSuccessMs: Long = 0L
+
     init {
         if (autoRefresh) {
             refresh(initial = true)
         }
+    }
+
+    fun refreshIfStale(minIntervalMs: Long = 10_000L) {
+        val now = currentEpochMillis()
+        if (lastRefreshSuccessMs > 0L && (now - lastRefreshSuccessMs) < minIntervalMs) {
+            return
+        }
+        refresh(initial = false)
     }
 
     fun refresh(initial: Boolean = false) {
@@ -74,6 +85,7 @@ class HomeController(
                     )
                 }
 
+                lastRefreshSuccessMs = currentEpochMillis()
                 _uiState.value = HomeUiState(
                     isLoading = false,
                     isRefreshing = false,

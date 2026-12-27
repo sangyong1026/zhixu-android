@@ -50,6 +50,7 @@ import me.saket.telephoto.zoomable.DoubleClickToZoomListener
 import me.saket.telephoto.zoomable.ZoomSpec
 import me.saket.telephoto.zoomable.rememberZoomableState
 import me.saket.telephoto.zoomable.zoomable
+import ru.noties.jlatexmath.JLatexMathAndroid
 import ru.noties.jlatexmath.JLatexMathDrawable
 import site.sangyong.zhixu.core.theme.ZhixuColors
 import site.sangyong.zhixu.core.ui.ZhixuHairline
@@ -59,6 +60,30 @@ import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.roundToInt
 
+object AndroidLatexInit {
+    @Volatile
+    private var appContext: Context? = null
+
+    @Volatile
+    private var initialized = false
+
+    fun registerContext(context: Context) {
+        appContext = context.applicationContext
+    }
+
+    fun ensureInitialized() {
+        val ctx = appContext ?: return
+        if (!initialized) {
+            synchronized(this) {
+                if (!initialized) {
+                    JLatexMathAndroid.init(ctx)
+                    initialized = true
+                }
+            }
+        }
+    }
+}
+
 private object AndroidLatexBitmapCache {
     private val cache = object : LruCache<String, Bitmap>(96) {}
 
@@ -67,6 +92,7 @@ private object AndroidLatexBitmapCache {
         if (clean.isEmpty()) return null
         val key = "$clean|${textSizePx.toInt()}|$colorArgb"
         cache.get(key)?.let { return it }
+        AndroidLatexInit.ensureInitialized()
         return runCatching {
             val drawable = JLatexMathDrawable.builder(clean)
                 .textSize(textSizePx)

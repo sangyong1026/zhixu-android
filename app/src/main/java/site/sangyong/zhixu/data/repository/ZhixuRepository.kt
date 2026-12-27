@@ -1,9 +1,13 @@
 package site.sangyong.zhixu.data.repository
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -157,6 +161,99 @@ class ZhixuRepository(
     @Volatile
     private var cachedLibraryIdsAtMs: Long = 0L
 
+    @Volatile
+    private var cachedUsername: String? = network.authStore.getUsername()
+
+    private class TtlCacheEntry<T>(val value: T, val savedAtMs: Long)
+
+    private val listCacheTtlMs = 5_000L
+    private val snapshotDir: File by lazy { File(tempDir, "api_snapshots").apply { mkdirs() } }
+
+    private val readingMutex = Mutex()
+    @Volatile private var readingCache: TtlCacheEntry<ReadingOverviewResponse>? = null
+    private var readingInFlight: CompletableDeferred<ReadingOverviewResponse>? = null
+
+    private val materialsMutex = Mutex()
+    @Volatile private var materialsCache: TtlCacheEntry<List<MaterialDto>>? = null
+    private var materialsInFlight: CompletableDeferred<List<MaterialDto>>? = null
+
+    private val studioMutex = Mutex()
+    @Volatile private var studioCache: TtlCacheEntry<StudioResponse?>? = null
+    private var studioInFlight: CompletableDeferred<StudioResponse?>? = null
+
+    private fun accountScopeKey(): String {
+        val raw = "${AppPreferences.originOf(network.authStore.getBaseUrl())}:${cachedUsername.orEmpty().lowercase()}"
+        return raw.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(80)
+    }
+
+    private fun snapshotFile(name: String): File =
+        File(snapshotDir, "${accountScopeKey()}_$name.json")
+
+    private inline fun <reified T> readSnapshot(name: String): T? = runCatching {
+        val file = snapshotFile(name)
+        if (!file.isFile || file.length() <= 0L) return null
+        network.json.decodeFromString<T>(file.readText())
+    }.getOrNull()
+
+    private inline fun <reified T> writeSnapshot(name: String, value: T) {
+        runCatching {
+            val file = snapshotFile(name)
+            file.parentFile?.mkdirs()
+            val encoded = network.json.encodeToString(value)
+            val part = File(file.parentFile, "${file.name}.part")
+            part.writeText(encoded)
+            if (file.exists()) file.delete()
+            if (!part.renameTo(file)) {
+                part.copyTo(file, overwrite = true)
+                part.delete()
+            }
+        }
+    }
+
+    fun invalidateListCaches(clearDisk: Boolean = false) {
+        readingCache = null
+        materialsCache = null
+        studioCache = null
+        cachedLibraryPaperIds = null
+        cachedLibraryIdsAtMs = 0L
+        if (clearDisk) {
+            runCatching { snapshotDir.deleteRecursively() }
+        }
+    }
+
+    suspend fun getCachedReadingOverview(): ReadingOverviewResponse? {
+        readingCache?.value?.let { return it }
+        return withContext(Dispatchers.IO) {
+            readSnapshot<ReadingOverviewResponse>("reading")?.also {
+                if (readingCache == null) {
+                    readingCache = TtlCacheEntry(it, 0L)
+                }
+            }
+        }
+    }
+
+    suspend fun getCachedMaterials(): List<MaterialDto>? {
+        materialsCache?.value?.let { return it }
+        return withContext(Dispatchers.IO) {
+            readSnapshot<List<MaterialDto>>("materials")?.also {
+                if (materialsCache == null) {
+                    materialsCache = TtlCacheEntry(it, 0L)
+                }
+            }
+        }
+    }
+
+    suspend fun getCachedStudio(): StudioResponse? {
+        studioCache?.value?.let { return it }
+        return withContext(Dispatchers.IO) {
+            readSnapshot<StudioResponse>("studio")?.also {
+                if (studioCache == null) {
+                    studioCache = TtlCacheEntry(it, 0L)
+                }
+            }
+        }
+    }
+
     private suspend fun getLibraryPaperIdsCached(): Set<String> {
         val now = System.currentTimeMillis()
         val cached = cachedLibraryPaperIds
@@ -169,8 +266,12 @@ class ZhixuRepository(
         return ids
     }
 
-    override suspend fun currentOrigin(): String = AppPreferences.originOf(prefs.getBaseUrl())
-    override suspend fun currentUsername(): String? = prefs.getUsername()
+    override suspend fun currentOrigin(): String = AppPreferences.originOf(network.authStore.getBaseUrl())
+    override suspend fun currentUsername(): String? =
+        cachedUsername ?: prefs.getUsername()?.also {
+            cachedUsername = it
+            network.authStore.setUsernameSync(it)
+        }
 
     override suspend fun checkSession(): SessionResponse {
         val res = api.getSession()
@@ -178,12 +279,15 @@ class ZhixuRepository(
             network.authStore.setCsrfTokenSync(res.csrf)
         }
         if (res.authenticated) {
+            cachedUsername = res.username
+            network.authStore.setUsernameSync(res.username)
             prefs.saveSessionUser(res.username, res.role, res.permissions, res.csrf)
         }
         return res
     }
 
     override suspend fun login(serverUrl: String, username: String, password: String): SessionResponse {
+        invalidateListCaches(clearDisk = true)
         network.authStore.setBaseUrlSync(serverUrl)
         val pre = api.getSession()
         if (pre.csrf.isNotEmpty()) {
@@ -197,6 +301,8 @@ class ZhixuRepository(
         if (!session.authenticated) {
             throw IllegalStateException("登录状态验证失败，请检查服务器 Cookie 或 Origin 配置。")
         }
+        cachedUsername = session.username
+        network.authStore.setUsernameSync(session.username)
         prefs.saveSessionUser(session.username, session.role, session.permissions, session.csrf)
         return session
     }
@@ -215,6 +321,8 @@ class ZhixuRepository(
             if (!did.isNullOrBlank()) api.unregisterPushDevice(did)
         }
         runCatching { api.logout() }
+        invalidateListCaches(clearDisk = true)
+        cachedUsername = null
         network.cookieJar.clearAll()
         prefs.clearAuth()
     }
@@ -252,18 +360,49 @@ class ZhixuRepository(
         }
     }
 
-    override suspend fun getReadingOverview(): ReadingOverviewResponse = api.getReadingOverview()
+    override suspend fun getReadingOverview(): ReadingOverviewResponse {
+        val now = System.currentTimeMillis()
+        readingCache?.takeIf { it.savedAtMs > 0L && (now - it.savedAtMs) < listCacheTtlMs }?.let { return it.value }
+        val (deferred, isOwner) = readingMutex.withLock {
+            readingCache?.takeIf { it.savedAtMs > 0L && (System.currentTimeMillis() - it.savedAtMs) < listCacheTtlMs }?.let {
+                return it.value
+            }
+            val existing = readingInFlight
+            if (existing != null) {
+                existing to false
+            } else {
+                val created = CompletableDeferred<ReadingOverviewResponse>()
+                readingInFlight = created
+                created to true
+            }
+        }
+        if (!isOwner) return deferred.await()
+        return try {
+            val fresh = api.getReadingOverview()
+            readingCache = TtlCacheEntry(fresh, System.currentTimeMillis())
+            withContext(Dispatchers.IO) { writeSnapshot("reading", fresh) }
+            deferred.complete(fresh)
+            fresh
+        } catch (t: Throwable) {
+            deferred.completeExceptionally(t)
+            throw t
+        } finally {
+            readingMutex.withLock {
+                if (readingInFlight === deferred) readingInFlight = null
+            }
+        }
+    }
 
     suspend fun getLiterature(): LiteratureResponse = api.getLiterature()
 
     override suspend fun createCategory(name: String): CategoryDto =
-        api.createCategory(CreateCategoryRequest(name = name.trim()))
+        api.createCategory(CreateCategoryRequest(name = name.trim())).also { invalidateListCaches() }
 
     override suspend fun deleteCategory(categoryId: String): DeleteCategoryResponse =
-        api.deleteCategory(categoryId)
+        api.deleteCategory(categoryId).also { invalidateListCaches() }
 
     override suspend fun reorderCategories(ids: List<String>, previous: List<String>): OkResponse =
-        api.reorderCategories(ReorderCategoriesRequest(ids = ids, previous = previous))
+        api.reorderCategories(ReorderCategoriesRequest(ids = ids, previous = previous)).also { invalidateListCaches() }
 
     override suspend fun classifyPaper(paperId: String, categoryId: String?, title: String?): OkResponse {
         val body = buildJsonObject {
@@ -273,12 +412,13 @@ class ZhixuRepository(
                 put("title", JsonPrimitive(title.trim().take(200)))
             }
         }
-        return api.classifyLiteratureRaw(body)
+        return api.classifyLiteratureRaw(body).also { invalidateListCaches() }
     }
 
     override suspend fun deletePaper(paperId: String): OkResponse {
         val res = api.deletePaper(paperId)
         cacheManager.deletePaperCache(currentOrigin(), currentUsername(), paperId)
+        invalidateListCaches()
         return res
     }
 
@@ -298,20 +438,27 @@ class ZhixuRepository(
         return tmpFile to false
     }
 
-    override suspend fun isPaperOffline(paperId: String): Boolean =
+    override suspend fun isPaperOffline(paperId: String): Boolean = withContext(Dispatchers.IO) {
         cacheManager.isPaperCached(currentOrigin(), currentUsername(), paperId)
+    }
 
     suspend fun cachePaperOffline(paperId: String, fileUrl: String): File {
         val origin = currentOrigin()
         val user = currentUsername()
         val dest = cacheManager.paperFile(origin, user, paperId)
-        if (dest.isFile && dest.length() > 16) return dest
+        if (dest.isFile && dest.length() > 16) {
+            cacheManager.markPaperCached(origin, user, paperId)
+            return dest
+        }
         val onlineTmp = File(File(tempDir, "online_papers"), "${paperId.take(32)}.pdf")
         if (onlineTmp.isFile && onlineTmp.length() > 16) {
             withContext(Dispatchers.IO) { onlineTmp.copyTo(dest, overwrite = true) }
+            cacheManager.markPaperCached(origin, user, paperId)
             return dest
         }
-        return network.downloadToFile(fileUrl, dest)
+        return network.downloadToFile(fileUrl, dest).also {
+            cacheManager.markPaperCached(origin, user, paperId)
+        }
     }
 
     override suspend fun removePaperOffline(paperId: String) {
@@ -321,7 +468,7 @@ class ZhixuRepository(
     suspend fun getReadingState(paperId: String): ReadingStateDto = api.getReadingState(paperId)
 
     suspend fun saveReadingState(paperId: String, request: SaveReadingRequest): ReadingStateDto =
-        api.saveReadingState(paperId, request)
+        api.saveReadingState(paperId, request).also { invalidateListCaches() }
 
     suspend fun getPaperAnnotations(paperId: String, materialId: String = "library"): List<PaperAnnotationDto> =
         api.getPaperAnnotations(mid = materialId, pid = paperId)
@@ -330,14 +477,14 @@ class ZhixuRepository(
         paperId: String,
         request: SaveAnnotationRequest,
         materialId: String = "library"
-    ): PaperAnnotationDto = api.addPaperAnnotation(mid = materialId, pid = paperId, request = request)
+    ): PaperAnnotationDto = api.addPaperAnnotation(mid = materialId, pid = paperId, request = request).also { invalidateListCaches() }
 
     suspend fun updatePaperAnnotation(
         paperId: String,
         annotationId: String,
         request: SaveAnnotationRequest,
         materialId: String = "library"
-    ): PaperAnnotationDto = api.updatePaperAnnotation(mid = materialId, pid = paperId, aid = annotationId, request = request)
+    ): PaperAnnotationDto = api.updatePaperAnnotation(mid = materialId, pid = paperId, aid = annotationId, request = request).also { invalidateListCaches() }
 
     suspend fun deletePaperAnnotation(
         paperId: String,
@@ -345,6 +492,7 @@ class ZhixuRepository(
         materialId: String = "library"
     ) {
         api.deletePaperAnnotation(mid = materialId, pid = paperId, aid = annotationId)
+        invalidateListCaches()
     }
 
     suspend fun uploadSharedPdf(
@@ -368,17 +516,85 @@ class ZhixuRepository(
             }
         }
         if (cacheOffline) {
-            val dest = cacheManager.paperFile(currentOrigin(), currentUsername(), res.id)
+            val origin = currentOrigin()
+            val user = currentUsername()
+            val dest = cacheManager.paperFile(origin, user, res.id)
             withContext(Dispatchers.IO) {
                 localPdfFile.copyTo(dest, overwrite = true)
             }
+            cacheManager.markPaperCached(origin, user, res.id)
         }
+        invalidateListCaches()
         return res
     }
 
-    suspend fun getMaterials(): List<MaterialDto> = api.getMaterials()
+    suspend fun getMaterials(): List<MaterialDto> {
+        val now = System.currentTimeMillis()
+        materialsCache?.takeIf { it.savedAtMs > 0L && (now - it.savedAtMs) < listCacheTtlMs }?.let { return it.value }
+        val (deferred, isOwner) = materialsMutex.withLock {
+            materialsCache?.takeIf { it.savedAtMs > 0L && (System.currentTimeMillis() - it.savedAtMs) < listCacheTtlMs }?.let {
+                return it.value
+            }
+            val existing = materialsInFlight
+            if (existing != null) {
+                existing to false
+            } else {
+                val created = CompletableDeferred<List<MaterialDto>>()
+                materialsInFlight = created
+                created to true
+            }
+        }
+        if (!isOwner) return deferred.await()
+        return try {
+            val fresh = api.getMaterials()
+            materialsCache = TtlCacheEntry(fresh, System.currentTimeMillis())
+            withContext(Dispatchers.IO) { writeSnapshot("materials", fresh) }
+            deferred.complete(fresh)
+            fresh
+        } catch (t: Throwable) {
+            deferred.completeExceptionally(t)
+            throw t
+        } finally {
+            materialsMutex.withLock {
+                if (materialsInFlight === deferred) materialsInFlight = null
+            }
+        }
+    }
 
-    suspend fun getStudioIfAllowed(): StudioResponse? = runCatching { api.getStudio() }.getOrNull()
+    suspend fun getStudioIfAllowed(): StudioResponse? {
+        val now = System.currentTimeMillis()
+        studioCache?.takeIf { it.savedAtMs > 0L && (now - it.savedAtMs) < listCacheTtlMs }?.let { return it.value }
+        val (deferred, isOwner) = studioMutex.withLock {
+            studioCache?.takeIf { it.savedAtMs > 0L && (System.currentTimeMillis() - it.savedAtMs) < listCacheTtlMs }?.let {
+                return it.value
+            }
+            val existing = studioInFlight
+            if (existing != null) {
+                existing to false
+            } else {
+                val created = CompletableDeferred<StudioResponse?>()
+                studioInFlight = created
+                created to true
+            }
+        }
+        if (!isOwner) return deferred.await()
+        return try {
+            val fresh = runCatching { api.getStudio() }.getOrNull()
+            studioCache = TtlCacheEntry(fresh, System.currentTimeMillis())
+            if (fresh != null) {
+                withContext(Dispatchers.IO) { writeSnapshot("studio", fresh) }
+            }
+            deferred.complete(fresh)
+            fresh
+        } catch (t: Throwable) {
+            deferred.completeExceptionally(t)
+            throw t
+        } finally {
+            studioMutex.withLock {
+                if (studioInFlight === deferred) studioInFlight = null
+            }
+        }
+    }
 
     suspend fun loadDeckSpeakerNotes(
         kind: String,
@@ -728,7 +944,8 @@ class ZhixuRepository(
         }
     }
 
-    suspend fun deleteDraft(draftId: String): OkResponse = api.deleteDraft(draftId)
+    suspend fun deleteDraft(draftId: String): OkResponse =
+        api.deleteDraft(draftId).also { invalidateListCaches() }
 
     suspend fun withdrawAndDeletePublishedMaterial(materialId: String, version: String): OkResponse {
         val effectiveVersion = version.ifBlank {
@@ -744,7 +961,7 @@ class ZhixuRepository(
         if (withdrawn.draftId.isBlank()) {
             throw IllegalStateException("已撤回但未返回草稿编号，请刷新列表后操作。")
         }
-        return api.deleteDraft(withdrawn.draftId)
+        return api.deleteDraft(withdrawn.draftId).also { invalidateListCaches() }
     }
 
     suspend fun unpublishMaterial(materialId: String, version: String): OkResponse {
@@ -757,7 +974,7 @@ class ZhixuRepository(
         return api.setMaterialVisibility(
             materialId = materialId,
             request = MaterialVisibilityRequest(published = false, version = effectiveVersion)
-        )
+        ).also { invalidateListCaches() }
     }
 
     suspend fun startPdfExport(isDraft: Boolean, targetId: String): PdfExportResponse =
@@ -930,7 +1147,7 @@ class ZhixuRepository(
         api.createDraftPreview(draftId)
 
     suspend fun createEmptyDraft(): CreateDraftResponse =
-        network.createEmptyDraft()
+        network.createEmptyDraft().also { invalidateListCaches() }
 
     suspend fun uploadDraftFile(
         draftId: String,
@@ -941,6 +1158,7 @@ class ZhixuRepository(
         onUploadProgress: (bytesWritten: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ): DraftUploadResponse =
         network.uploadDraftFile(draftId, file, displayFileName, mimeType, presentation, onUploadProgress)
+            .also { invalidateListCaches() }
 
     suspend fun startSpeakerSession(kind: String, targetId: String): StartSpeakerResponse =
         api.startSpeakerSession(StartSpeakerRequest(kind = kind, target = targetId))

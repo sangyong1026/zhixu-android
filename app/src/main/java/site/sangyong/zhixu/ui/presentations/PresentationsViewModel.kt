@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -127,8 +128,124 @@ class PresentationsViewModel(
         viewModelScope.launch { repo.prefs.setBuiltinFontSp(next) }
     }
 
+    private var lastRefreshSuccessMs: Long = 0L
+
     init {
+        hydrateFromCache()
         refresh(initial = true)
+    }
+
+    private fun hydrateFromCache() {
+        viewModelScope.launch {
+            val cachedMats = repo.getCachedMaterials()
+            val cachedStudio = repo.getCachedStudio()
+            if (cachedMats.isNullOrEmpty() && cachedStudio == null) return@launch
+            if (_uiState.value.items.isNotEmpty()) return@launch
+            val ordered = buildPresentationCards(
+                sessions = emptyList(),
+                mats = cachedMats.orEmpty(),
+                studio = cachedStudio
+            )
+            if (ordered.isNotEmpty()) {
+                _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    canImportPresentation = cachedStudio != null,
+                    items = ordered
+                )
+            }
+        }
+    }
+
+    fun refreshIfStale(minIntervalMs: Long = 10_000L) {
+        val now = System.currentTimeMillis()
+        if (lastRefreshSuccessMs > 0L && (now - lastRefreshSuccessMs) < minIntervalMs) {
+            return
+        }
+        refresh(initial = false)
+    }
+
+    private fun buildPresentationCards(
+        sessions: List<ActiveSpeakerSession>,
+        mats: List<site.sangyong.zhixu.data.model.MaterialDto>,
+        studio: site.sangyong.zhixu.data.model.StudioResponse?
+    ): List<PresentationCardItem> {
+        val sessionByTarget = sessions.associateBy { "${it.kind}:${it.target}" }
+        val matById = mats.associateBy { it.id }
+
+        val cards = mutableListOf<PresentationCardItem>()
+        val seenMatIds = mutableSetOf<String>()
+
+        studio?.items?.forEach { s ->
+            if (s.kind == "published") seenMatIds.add(s.id)
+            if (s.materialId.isNotEmpty()) seenMatIds.add(s.materialId)
+            val matchingMat = matById[s.materialId]
+            val notesPdf = matchingMat?.notesUrl?.takeIf { it.lowercase().endsWith(".pdf") }
+            val matPaperPaths = matchingMat?.papers?.mapNotNull { it.path.takeIf { p -> p.isNotBlank() } }?.toSet().orEmpty()
+            val matPaperIds = matchingMat?.papers?.mapNotNull { it.id.takeIf { id -> id.isNotBlank() } }?.toSet().orEmpty()
+            cards.add(
+                PresentationCardItem(
+                    id = s.id,
+                    kind = s.kind,
+                    title = s.title.ifBlank { "未命名演示" },
+                    topic = s.topic.ifBlank { "未分类" },
+                    date = matchingMat?.date.orEmpty(),
+                    statusLabel = if (s.kind == "draft") {
+                        if (s.hasPublished) "草稿（有未发布更新）" else "草稿"
+                    } else "已发布",
+                    coverUrl = s.thumbnailUrl ?: matchingMat?.coverUrl.orEmpty(),
+                    previewUrl = if (s.kind == "published") (s.publishedUrl ?: matchingMat?.url.orEmpty()) else "",
+                    presentationUrl = s.presentationUrl.orEmpty(),
+                    pdfExportable = s.pdfExportable,
+                    notesPdfUrl = notesPdf,
+                    attachmentPdfs = ZhixuRepository.filterPdfAttachments(
+                        attachments = matchingMat?.attachments.orEmpty(),
+                        materialPaperPaths = matPaperPaths,
+                        notesUrl = notesPdf
+                    ),
+                    paperPaths = matPaperPaths,
+                    paperIds = matPaperIds,
+                    liveSession = sessionByTarget["${s.kind}:${s.id}"],
+                    version = matchingMat?.version.orEmpty(),
+                    materialId = s.materialId.ifBlank { if (s.kind == "published") s.id else "" },
+                    editable = s.editable
+                )
+            )
+        }
+
+        mats.forEach { m ->
+            if (m.id in seenMatIds) return@forEach
+            val notesPdf = m.notesUrl.takeIf { it.lowercase().endsWith(".pdf") }
+            val matPaperPaths = m.papers.mapNotNull { it.path.takeIf { p -> p.isNotBlank() } }.toSet()
+            val matPaperIds = m.papers.mapNotNull { it.id.takeIf { id -> id.isNotBlank() } }.toSet()
+            cards.add(
+                PresentationCardItem(
+                    id = m.id,
+                    kind = "published",
+                    title = m.title.ifBlank { "未命名演示" },
+                    topic = m.topic.ifBlank { "未分类" },
+                    date = m.date,
+                    statusLabel = "已发布",
+                    coverUrl = m.coverUrl,
+                    previewUrl = m.url,
+                    presentationUrl = m.presentationUrl.orEmpty(),
+                    pdfExportable = m.pdfExportable,
+                    notesPdfUrl = notesPdf,
+                    attachmentPdfs = ZhixuRepository.filterPdfAttachments(
+                        attachments = m.attachments,
+                        materialPaperPaths = matPaperPaths,
+                        notesUrl = notesPdf
+                    ),
+                    paperPaths = matPaperPaths,
+                    paperIds = matPaperIds,
+                    liveSession = sessionByTarget["published:${m.id}"],
+                    version = m.version,
+                    materialId = m.id,
+                    editable = m.editable
+                )
+            )
+        }
+
+        return cards.sortedByDescending { it.liveSession != null }
     }
 
     fun refresh(initial: Boolean = false) {
@@ -139,94 +256,14 @@ class PresentationsViewModel(
                 error = null
             )
             try {
-                val activeDef = async { runCatching { repo.getActiveSpeakerSessions() }.getOrDefault(emptyList()) }
-                val matsDef = async { repo.getMaterials() }
-                val studioDef = async { repo.getStudioIfAllowed() }
-
-                val sessions = activeDef.await()
-                val mats = matsDef.await()
-                val studio = studioDef.await()
-
-                val sessionByTarget = sessions.associateBy { "${it.kind}:${it.target}" }
-                val matById = mats.associateBy { it.id }
-
-                val cards = mutableListOf<PresentationCardItem>()
-                val seenMatIds = mutableSetOf<String>()
-
-                // Include studio drafts/published first if user is creator/admin
-                studio?.items?.forEach { s ->
-                    if (s.kind == "published") seenMatIds.add(s.id)
-                    if (s.materialId.isNotEmpty()) seenMatIds.add(s.materialId)
-                    val matchingMat = matById[s.materialId]
-                    val notesPdf = matchingMat?.notesUrl?.takeIf { it.lowercase().endsWith(".pdf") }
-                    val matPaperPaths = matchingMat?.papers?.mapNotNull { it.path.takeIf { p -> p.isNotBlank() } }?.toSet().orEmpty()
-                    val matPaperIds = matchingMat?.papers?.mapNotNull { it.id.takeIf { id -> id.isNotBlank() } }?.toSet().orEmpty()
-                    cards.add(
-                        PresentationCardItem(
-                            id = s.id,
-                            kind = s.kind,
-                            title = s.title.ifBlank { "未命名演示" },
-                            topic = s.topic.ifBlank { "未分类" },
-                            date = matchingMat?.date.orEmpty(),
-                            statusLabel = if (s.kind == "draft") {
-                                if (s.hasPublished) "草稿（有未发布更新）" else "草稿"
-                            } else "已发布",
-                            coverUrl = s.thumbnailUrl ?: matchingMat?.coverUrl.orEmpty(),
-                            previewUrl = if (s.kind == "published") (s.publishedUrl ?: matchingMat?.url.orEmpty()) else "",
-                            presentationUrl = s.presentationUrl.orEmpty(),
-                            pdfExportable = s.pdfExportable,
-                            notesPdfUrl = notesPdf,
-                            attachmentPdfs = ZhixuRepository.filterPdfAttachments(
-                                attachments = matchingMat?.attachments.orEmpty(),
-                                materialPaperPaths = matPaperPaths,
-                                notesUrl = notesPdf
-                            ),
-                            paperPaths = matPaperPaths,
-                            paperIds = matPaperIds,
-                            liveSession = sessionByTarget["${s.kind}:${s.id}"],
-                            version = matchingMat?.version.orEmpty(),
-                            materialId = s.materialId.ifBlank { if (s.kind == "published") s.id else "" },
-                            editable = s.editable
-                        )
-                    )
+                val (sessions, mats, studio) = coroutineScope {
+                    val activeDef = async { runCatching { repo.getActiveSpeakerSessions() }.getOrDefault(emptyList()) }
+                    val matsDef = async { repo.getMaterials() }
+                    val studioDef = async { repo.getStudioIfAllowed() }
+                    Triple(activeDef.await(), matsDef.await(), studioDef.await())
                 }
-
-                // Add remaining published materials
-                mats.forEach { m ->
-                    if (m.id in seenMatIds) return@forEach
-                    val notesPdf = m.notesUrl.takeIf { it.lowercase().endsWith(".pdf") }
-                    val matPaperPaths = m.papers.mapNotNull { it.path.takeIf { p -> p.isNotBlank() } }.toSet()
-                    val matPaperIds = m.papers.mapNotNull { it.id.takeIf { id -> id.isNotBlank() } }.toSet()
-                    cards.add(
-                        PresentationCardItem(
-                            id = m.id,
-                            kind = "published",
-                            title = m.title.ifBlank { "未命名演示" },
-                            topic = m.topic.ifBlank { "未分类" },
-                            date = m.date,
-                            statusLabel = "已发布",
-                            coverUrl = m.coverUrl,
-                            previewUrl = m.url,
-                            presentationUrl = m.presentationUrl.orEmpty(),
-                            pdfExportable = m.pdfExportable,
-                            notesPdfUrl = notesPdf,
-                            attachmentPdfs = ZhixuRepository.filterPdfAttachments(
-                                attachments = m.attachments,
-                                materialPaperPaths = matPaperPaths,
-                                notesUrl = notesPdf
-                            ),
-                            paperPaths = matPaperPaths,
-                            paperIds = matPaperIds,
-                            liveSession = sessionByTarget["published:${m.id}"],
-                            version = m.version,
-                            materialId = m.id,
-                            editable = m.editable
-                        )
-                    )
-                }
-
-                // Live sessions first
-                val ordered = cards.sortedByDescending { it.liveSession != null }
+                val ordered = buildPresentationCards(sessions, mats, studio)
+                lastRefreshSuccessMs = System.currentTimeMillis()
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
                     isRefreshing = false,

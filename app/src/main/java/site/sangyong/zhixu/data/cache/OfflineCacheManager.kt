@@ -4,6 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 
 enum class CacheCategory(val label: String, val description: String) {
     OFFLINE_PAPERS("离线论文", "手动缓存供无网阅读的论文 PDF"),
@@ -40,10 +41,35 @@ data class CacheStorageStats(
  */
 class OfflineCacheManager(private val rootFilesDir: File) {
 
+    private val accountRootCache = ConcurrentHashMap<String, File>()
+    private val paperIndexCache = ConcurrentHashMap<String, MutableSet<String>>()
+
+    private fun identityOf(origin: String, username: String?): String =
+        "${origin.trimEnd('/')}:${username?.trim()?.lowercase().orEmpty()}"
+
     fun accountRoot(origin: String, username: String?): File {
-        val identity = "${origin.trimEnd('/')}:${username?.trim()?.lowercase().orEmpty()}"
-        val hash = sha256Hex(identity).take(24)
-        return File(rootFilesDir, "offline/$hash").apply { mkdirs() }
+        val identity = identityOf(origin, username)
+        return accountRootCache.getOrPut(identity) {
+            val hash = sha256Hex(identity).take(24)
+            File(rootFilesDir, "offline/$hash").apply { mkdirs() }
+        }
+    }
+
+    private fun ensurePaperIndex(origin: String, username: String?): MutableSet<String> {
+        val identity = identityOf(origin, username)
+        return paperIndexCache.getOrPut(identity) {
+            val set = ConcurrentHashMap.newKeySet<String>()
+            val dir = File(accountRoot(origin, username), "papers")
+            if (dir.isDirectory) {
+                dir.listFiles { f -> f.isFile && f.name.endsWith(".pdf") && f.length() > 16 }
+                    ?.forEach { set.add(it.name) }
+            }
+            set
+        }
+    }
+
+    fun markPaperCached(origin: String, username: String?, paperId: String) {
+        ensurePaperIndex(origin, username).add("${safeKey(paperId)}.pdf")
     }
 
     fun paperFile(origin: String, username: String?, paperId: String): File {
@@ -52,14 +78,17 @@ class OfflineCacheManager(private val rootFilesDir: File) {
     }
 
     fun isPaperCached(origin: String, username: String?, paperId: String): Boolean {
-        val f = paperFile(origin, username, paperId)
-        return f.isFile && f.length() > 16
+        return ensurePaperIndex(origin, username).contains("${safeKey(paperId)}.pdf")
     }
 
     suspend fun deletePaperCache(origin: String, username: String?, paperId: String): Boolean =
         withContext(Dispatchers.IO) {
             val f = paperFile(origin, username, paperId)
-            !f.exists() || f.delete()
+            val removed = !f.exists() || f.delete()
+            if (removed) {
+                paperIndexCache[identityOf(origin, username)]?.remove("${safeKey(paperId)}.pdf")
+            }
+            removed
         }
 
     fun speakerPdfFile(origin: String, username: String?, sourceId: String, revision: Int): File {
@@ -259,6 +288,9 @@ class OfflineCacheManager(private val rootFilesDir: File) {
                 if (target.delete()) {
                     deletedCount++
                     freedBytes += len
+                    if (target.parentFile?.name == "papers") {
+                        paperIndexCache[identityOf(origin, username)]?.remove(target.name)
+                    }
                 }
             }
         }
@@ -272,7 +304,10 @@ class OfflineCacheManager(private val rootFilesDir: File) {
     }
 
     suspend fun clearAllAccountCache(origin: String, username: String?, tempDir: File? = null) = withContext(Dispatchers.IO) {
+        val identity = identityOf(origin, username)
+        paperIndexCache.remove(identity)
         accountRoot(origin, username).deleteRecursively()
+        accountRootCache.remove(identity)
         tempSubdirs(tempDir).forEach { it.deleteRecursively() }
     }
 

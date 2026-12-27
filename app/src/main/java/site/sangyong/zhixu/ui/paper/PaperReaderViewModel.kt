@@ -1,9 +1,12 @@
 package site.sangyong.zhixu.ui.paper
 
+import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -99,6 +102,7 @@ class PaperReaderViewModel(
     private var searchJob: Job? = null
     private var toastJob: Job? = null
     private var currentZoomBucket: String = "fit"
+    private val usesJetpackPdfView: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
     init {
         loadPaper()
@@ -108,10 +112,14 @@ class PaperReaderViewModel(
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
             try {
-                // Fetch metadata/reading position/annotations in parallel with PDF download
-                val readingState = runCatching { repo.getReadingState(paperId) }.getOrNull()
-                val annotations = runCatching { repo.getPaperAnnotations(paperId) }.getOrDefault(emptyList())
-                val (pdfFile, offline) = repo.getPaperFile(paperId, fileUrl)
+                // Truly fetch reading position, annotations, and PDF file in parallel
+                val (readingState, annotations, filePair) = coroutineScope {
+                    val stateDef = async { runCatching { repo.getReadingState(paperId) }.getOrNull() }
+                    val annDef = async { runCatching { repo.getPaperAnnotations(paperId) }.getOrDefault(emptyList()) }
+                    val fileDef = async { repo.getPaperFile(paperId, fileUrl) }
+                    Triple(stateDef.await(), annDef.await(), fileDef.await())
+                }
+                val (pdfFile, offline) = filePair
 
                 val page = (readingState?.page ?: 1).coerceIn(1, _uiState.value.totalPages)
                 currentZoomBucket = readingState?.zoom ?: "fit"
@@ -126,7 +134,9 @@ class PaperReaderViewModel(
                     isLoading = false,
                     syncStatusText = if (offline) "已离线 · 进度已同步" else "进度云端同步中"
                 )
-                extractWordsForPage(pdfFile, page)
+                if (!usesJetpackPdfView || _uiState.value.searchQuery.isNotBlank()) {
+                    extractWordsForPage(pdfFile, page)
+                }
                 loadOutline(pdfFile)
             } catch (t: Throwable) {
                 _uiState.value = _uiState.value.copy(
@@ -139,6 +149,9 @@ class PaperReaderViewModel(
 
     private fun loadOutline(pdfFile: File) {
         viewModelScope.launch {
+            if (usesJetpackPdfView) {
+                delay(400L)
+            }
             _uiState.value = _uiState.value.copy(isOutlineLoading = true)
             val entries = PdfBoxTextExtractor.extractOutline(pdfFile)
             _uiState.value = _uiState.value.copy(outline = entries, isOutlineLoading = false)
@@ -300,8 +313,10 @@ class PaperReaderViewModel(
             pendingBoxRect = null,
             selectedAnnotation = null
         )
-        _uiState.value.localPdfPath?.let { path ->
-            extractWordsForPage(File(path), clamped, debounceMs = 0L)
+        if (!usesJetpackPdfView || _uiState.value.searchQuery.isNotBlank()) {
+            _uiState.value.localPdfPath?.let { path ->
+                extractWordsForPage(File(path), clamped, debounceMs = 0L)
+            }
         }
         scheduleProgressSync()
     }
@@ -320,8 +335,10 @@ class PaperReaderViewModel(
             pendingBoxRect = null,
             selectedAnnotation = null
         )
-        _uiState.value.localPdfPath?.let { path ->
-            extractWordsForPage(File(path), clamped, debounceMs = 180L)
+        if (!usesJetpackPdfView || _uiState.value.searchQuery.isNotBlank()) {
+            _uiState.value.localPdfPath?.let { path ->
+                extractWordsForPage(File(path), clamped, debounceMs = 180L)
+            }
         }
         scheduleProgressSync()
     }

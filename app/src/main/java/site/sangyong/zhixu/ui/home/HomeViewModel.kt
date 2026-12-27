@@ -15,6 +15,7 @@ class HomeViewModel(
     val uiState: StateFlow<HomeUiState> get() = controller.uiState
 
     fun refresh(initial: Boolean = false) = controller.refresh(initial)
+    fun refreshIfStale(minIntervalMs: Long = 10_000L) = controller.refreshIfStale(minIntervalMs)
 
     class Factory(private val repo: ZhixuRepository) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")

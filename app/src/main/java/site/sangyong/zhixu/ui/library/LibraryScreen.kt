@@ -102,7 +102,7 @@ fun LibraryScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.refresh(initial = false)
+                viewModel.refreshIfStale()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -267,7 +267,9 @@ fun LibraryScreen(
                     CircularProgressIndicator(color = ZhixuColors.CinnabarRed)
                 }
             } else {
-                val filtered = state.filteredPapers
+                val filtered = remember(state.allPapers, state.selectedCategoryId, state.searchQuery) {
+                    state.filteredPapers
+                }
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),

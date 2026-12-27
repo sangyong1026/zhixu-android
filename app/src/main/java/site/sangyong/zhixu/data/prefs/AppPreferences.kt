@@ -30,6 +30,13 @@ data class StoredCookie(
     val httpOnly: Boolean = false
 )
 
+data class AuthBootstrapSnapshot(
+    val baseUrl: String,
+    val csrfToken: String,
+    val username: String?,
+    val cookies: List<StoredCookie>
+)
+
 class AppPreferences(private val context: Context) {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -110,6 +117,22 @@ class AppPreferences(private val context: Context) {
     }
 
     suspend fun getAppSettings(): AppSettings = appSettingsFlow.first()
+
+    suspend fun loadAuthBootstrapSnapshot(): AuthBootstrapSnapshot {
+        val prefs = context.dataStore.data.first()
+        val rawCookies = prefs[KEY_COOKIES]
+        val cookies = if (rawCookies.isNullOrBlank()) {
+            emptyList()
+        } else {
+            runCatching { json.decodeFromString<List<StoredCookie>>(rawCookies) }.getOrDefault(emptyList())
+        }
+        return AuthBootstrapSnapshot(
+            baseUrl = normalizeBaseUrl(prefs[KEY_BASE_URL] ?: DEFAULT_BASE_URL),
+            csrfToken = prefs[KEY_CSRF].orEmpty(),
+            username = prefs[KEY_USERNAME],
+            cookies = cookies
+        )
+    }
 
     suspend fun getBaseUrl(): String = baseUrlFlow.first()
 

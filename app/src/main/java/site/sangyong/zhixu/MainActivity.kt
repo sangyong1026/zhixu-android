@@ -81,6 +81,8 @@ import com.composables.icons.lucide.House
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Presentation
 import com.composables.icons.lucide.Sparkles
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import site.sangyong.zhixu.core.push.NotificationRoute
 import site.sangyong.zhixu.core.push.ZhixuNotificationHelper
@@ -283,11 +285,17 @@ private fun ZhixuRootApp(
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
 
-    var isAuthenticated by remember { mutableStateOf(false) }
+    val hasCachedSession = remember { app.network.cookieJar.hasValidSessionCookie() }
+    var isAuthenticated by remember { mutableStateOf(hasCachedSession) }
     var serverOrigin by remember { mutableStateOf(app.authStore.getBaseUrl()) }
     var availableUpdate by remember { mutableStateOf<AndroidReleaseDto?>(null) }
     var isAppInForeground by remember { mutableStateOf(true) }
-    val agentState by agentCoordinator.uiState.collectAsState()
+    val runningAgentBanner by remember(agentCoordinator) {
+        agentCoordinator.uiState.map { it.runningTaskSummary }.distinctUntilChanged()
+    }.collectAsState(initial = null)
+    val agentTrackingIds by remember(agentCoordinator) {
+        agentCoordinator.uiState.map { it.activeConversationId to it.latestTask?.id }.distinctUntilChanged()
+    }.collectAsState(initial = null to null)
 
     val openDocPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) onManualPickPdf(uri)
@@ -321,16 +329,38 @@ private fun ZhixuRootApp(
         }
     }
 
-    // Boot session check
+    // Boot session verification (non-blocking: starts directly on HOME when valid cookie exists)
     LaunchedEffect(Unit) {
-        val authed = runCatching { repo.checkSession().authenticated }.getOrDefault(false)
+        val authed = runCatching { repo.checkSession().authenticated }.getOrNull()
         serverOrigin = repo.currentOrigin()
-        isAuthenticated = authed
-        if (authed) {
-            agentCoordinator.bootstrapIfNeeded(forceSessionRefresh = true)
-        }
-        navController.navigate(if (authed) Routes.HOME else Routes.LOGIN) {
-            popUpTo(Routes.SPLASH) { inclusive = true }
+        when (authed) {
+            true -> {
+                isAuthenticated = true
+                agentCoordinator.bootstrapIfNeeded(forceSessionRefresh = true)
+                if (navController.currentDestination?.route == Routes.LOGIN ||
+                    navController.currentDestination?.route == Routes.SPLASH
+                ) {
+                    navController.navigate(Routes.HOME) {
+                        popUpTo(0) { inclusive = true }
+                    }
+                }
+            }
+            false -> {
+                isAuthenticated = false
+                if (navController.currentDestination?.route != Routes.LOGIN) {
+                    navController.navigate(Routes.LOGIN) {
+                        popUpTo(0) { inclusive = true }
+                    }
+                }
+            }
+            null -> {
+                // Offline/timeout on cold start: stay on HOME if cookie exists so cached papers work
+                if (!hasCachedSession && navController.currentDestination?.route != Routes.LOGIN) {
+                    navController.navigate(Routes.LOGIN) {
+                        popUpTo(0) { inclusive = true }
+                    }
+                }
+            }
         }
     }
 
@@ -392,17 +422,18 @@ private fun ZhixuRootApp(
             app.pushSyncManager.stopForegroundSpeakerWatcher()
         }
     }
-    LaunchedEffect(effectiveAgentVisible, agentState.activeConversationId, agentState.latestTask?.id, activeSpeakerSid) {
+    val (activeAgentConvId, activeAgentTaskId) = agentTrackingIds
+    LaunchedEffect(effectiveAgentVisible, activeAgentConvId, activeAgentTaskId, activeSpeakerSid) {
         agentCoordinator.setAgentScreenVisible(effectiveAgentVisible)
         app.pushSyncManager.isAgentScreenVisible = effectiveAgentVisible
-        app.pushSyncManager.activeConversationId = agentState.activeConversationId
-        app.pushSyncManager.activeTaskId = agentState.latestTask?.id
+        app.pushSyncManager.activeConversationId = activeAgentConvId
+        app.pushSyncManager.activeTaskId = activeAgentTaskId
         app.pushSyncManager.activeSpeakerSid = activeSpeakerSid
         if (effectiveAgentVisible) {
             ZhixuNotificationHelper.cancelAgentNotification(
                 context = context,
-                taskId = agentState.latestTask?.id,
-                conversationId = agentState.activeConversationId
+                taskId = activeAgentTaskId,
+                conversationId = activeAgentConvId
             )
         }
         if (isAppInForeground && !activeSpeakerSid.isNullOrBlank()) {
@@ -452,16 +483,20 @@ private fun ZhixuRootApp(
         Routes.ASSISTANT
     )
 
-    val navigateToPaper: (PaperDto) -> Unit = { paper ->
-        navController.navigate(Routes.paper(paper.id, paper.title, paper.pages, paper.fileUrl))
+    val navigateToPaper: (PaperDto) -> Unit = remember(navController) {
+        { paper ->
+            navController.navigate(Routes.paper(paper.id, paper.title, paper.pages, paper.fileUrl))
+        }
     }
 
-    val navigateToBottomTab: (String) -> Unit = { route ->
-        if (currentRoute != route) {
-            navController.navigate(route) {
-                popUpTo(Routes.HOME) { saveState = true }
-                launchSingleTop = true
-                restoreState = true
+    val navigateToBottomTab: (String) -> Unit = remember(navController) {
+        { route ->
+            if (navController.currentDestination?.route != route) {
+                navController.navigate(route) {
+                    popUpTo(Routes.HOME) { saveState = true }
+                    launchSingleTop = true
+                    restoreState = true
+                }
             }
         }
     }
@@ -524,15 +559,17 @@ private fun ZhixuRootApp(
                                 .padding(start = 8.dp, end = 8.dp, top = topPad, bottom = bottomPad),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            val items = listOf(
-                                Triple(Routes.HOME, "首页", Lucide.House),
-                                Triple(Routes.LIBRARY, "资料库", Lucide.BookOpen),
-                                Triple(Routes.PRESENTATIONS, "演示", Lucide.Presentation),
-                                Triple(Routes.ASSISTANT, "助手", Lucide.Sparkles)
-                            )
+                            val items = remember {
+                                listOf(
+                                    Triple(Routes.HOME, "首页", Lucide.House),
+                                    Triple(Routes.LIBRARY, "资料库", Lucide.BookOpen),
+                                    Triple(Routes.PRESENTATIONS, "演示", Lucide.Presentation),
+                                    Triple(Routes.ASSISTANT, "助手", Lucide.Sparkles)
+                                )
+                            }
+                            val bannerStatus = runningAgentBanner?.status
                             items.forEach { (route, label, icon) ->
                                 val selected = currentRoute == route
-                                val bannerStatus = agentState.runningTaskSummary?.status
                                 val showLiveDot = route == Routes.ASSISTANT &&
                                     bannerStatus != null &&
                                     currentRoute != Routes.ASSISTANT
@@ -614,7 +651,7 @@ private fun ZhixuRootApp(
 
         NavHost(
             navController = navController,
-            startDestination = Routes.SPLASH,
+            startDestination = if (hasCachedSession) Routes.HOME else Routes.LOGIN,
             modifier = Modifier.fillMaxSize(),
             enterTransition = {
                 val from = initialState.destination.route
@@ -684,7 +721,7 @@ private fun ZhixuRootApp(
                     val vm: HomeViewModel = viewModel(factory = HomeViewModel.Factory(repo))
                     HomeScreen(
                         viewModel = vm,
-                        runningAgentTask = agentState.runningTaskSummary,
+                        runningAgentTask = runningAgentBanner,
                         hasUpdateAvailable = availableUpdate != null,
                         onOpenRunningAgent = { taskId ->
                             agentCoordinator.openBannerTask(taskId)

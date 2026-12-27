@@ -15,6 +15,7 @@ class LibraryViewModel(
     val uiState: StateFlow<LibraryUiState> get() = controller.uiState
 
     fun refresh(initial: Boolean = false) = controller.refresh(initial)
+    fun refreshIfStale(minIntervalMs: Long = 10_000L) = controller.refreshIfStale(minIntervalMs)
     fun selectCategory(categoryId: String?) = controller.selectCategory(categoryId)
     fun updateSearchQuery(query: String) = controller.updateSearchQuery(query)
     fun toggleOffline(row: LibraryPaperRow) = controller.toggleOffline(row)

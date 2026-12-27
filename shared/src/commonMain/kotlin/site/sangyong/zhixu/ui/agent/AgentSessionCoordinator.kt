@@ -130,6 +130,10 @@ class AgentSessionCoordinator(
     private var pendingRetryTaskId: String? = null
     private var pendingRetryOperationId: String? = null
     private var lastSyncedReplyLength: Int = 0
+    private val pendingDeltaBuffer = StringBuilder()
+    private var pendingDeltaTaskId: String? = null
+    private var deltaFlushJob: Job? = null
+    private var lastDeltaFlushMs: Long = 0L
     private val webSearchByConversation = mutableMapOf<String, Boolean>()
 
     fun bootstrapIfNeeded(forceSessionRefresh: Boolean = false) {
@@ -1174,7 +1178,31 @@ class AgentSessionCoordinator(
         _uiState.value = AgentUiState()
     }
 
+    private fun clearPendingDeltas() {
+        deltaFlushJob?.cancel()
+        deltaFlushJob = null
+        pendingDeltaBuffer.setLength(0)
+        pendingDeltaTaskId = null
+    }
+
+    private fun flushPendingDeltas(expectedTaskId: String? = null) {
+        deltaFlushJob?.cancel()
+        deltaFlushJob = null
+        if (pendingDeltaBuffer.isEmpty()) return
+        val targetId = pendingDeltaTaskId
+        val chunk = pendingDeltaBuffer.toString()
+        pendingDeltaBuffer.setLength(0)
+        pendingDeltaTaskId = null
+        if (expectedTaskId != null && targetId != null && targetId != expectedTaskId) return
+        if (targetId != null && _uiState.value.latestTask?.id != targetId) return
+        val nextReply = _uiState.value.streamingReply + chunk
+        lastSyncedReplyLength = nextReply.length
+        lastDeltaFlushMs = currentEpochMillis()
+        _uiState.value = _uiState.value.copy(streamingReply = nextReply)
+    }
+
     private fun closeForegroundHandles() {
+        clearPendingDeltas()
         activeStream?.cancel()
         activeStream = null
         trackingJob?.cancel()
@@ -1281,13 +1309,28 @@ class AgentSessionCoordinator(
                     }
                     when (ev) {
                         is AgentSseEvent.Reset -> {
+                            clearPendingDeltas()
                             lastSyncedReplyLength = 0
                             _uiState.value = _uiState.value.copy(streamingReply = "")
                         }
                         is AgentSseEvent.Delta -> {
-                            val nextReply = _uiState.value.streamingReply + ev.text
-                            lastSyncedReplyLength = nextReply.length
-                            _uiState.value = _uiState.value.copy(streamingReply = nextReply)
+                            if (pendingDeltaTaskId != null && pendingDeltaTaskId != taskId) {
+                                clearPendingDeltas()
+                            }
+                            pendingDeltaTaskId = taskId
+                            val wasEmpty = pendingDeltaBuffer.isEmpty()
+                            pendingDeltaBuffer.append(ev.text)
+                            val now = currentEpochMillis()
+                            if (wasEmpty && (now - lastDeltaFlushMs) >= 40L) {
+                                // Leading-edge flush for 0 ms first-token latency
+                                flushPendingDeltas(taskId)
+                            } else if (deltaFlushJob?.isActive != true) {
+                                // Trailing-edge batching (~25 fps) for smooth streaming
+                                deltaFlushJob = scope.launch {
+                                    delay(40L)
+                                    flushPendingDeltas(taskId)
+                                }
+                            }
                         }
                         is AgentSseEvent.Context -> {
                             _uiState.value = _uiState.value.copy(
@@ -1296,9 +1339,11 @@ class AgentSessionCoordinator(
                             )
                         }
                         is AgentSseEvent.ToolResult -> {
+                            flushPendingDeltas(taskId)
                             syncSingleTask(taskId)
                         }
                         is AgentSseEvent.Status -> {
+                            flushPendingDeltas(taskId)
                             if (ev.action == "general") {
                                 syncSingleTask(taskId)
                             } else if (ev.action == "generate" || ev.action == "modify") {
@@ -1308,11 +1353,13 @@ class AgentSessionCoordinator(
                             }
                         }
                         is AgentSseEvent.Done -> {
+                            flushPendingDeltas(taskId)
                             if (ev.state != "running" && _uiState.value.liveSurfaceStatuses.isNotEmpty()) {
                                 _uiState.value = _uiState.value.copy(liveSurfaceStatuses = emptyMap())
                             }
                         }
                         is AgentSseEvent.SurfaceStatus -> {
+                            flushPendingDeltas(taskId)
                             val current = _uiState.value
                             val nextStatuses = AgentSurfaceAssembler.reduceSurfaceStatus(
                                 currentStatuses = current.liveSurfaceStatuses,
@@ -1324,6 +1371,7 @@ class AgentSessionCoordinator(
                             }
                         }
                         is AgentSseEvent.SurfaceUpdate -> {
+                            flushPendingDeltas(taskId)
                             val current = _uiState.value
                             val updated = current.liveSurfaces.toMutableMap()
                             val prevId = updated[ev.surfaceId]?.get("id")?.jsonPrimitive?.intOrNull ?: -1
@@ -1336,6 +1384,7 @@ class AgentSessionCoordinator(
                             }
                         }
                         is AgentSseEvent.Complete -> {
+                            flushPendingDeltas(taskId)
                             activeStream?.cancel()
                             activeStream = null
                             if (_uiState.value.liveSurfaceStatuses.isNotEmpty()) {

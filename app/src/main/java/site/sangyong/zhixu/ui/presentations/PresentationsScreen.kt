@@ -61,6 +61,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
 import com.composables.icons.lucide.BookOpen
 import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.ChevronRight
@@ -133,7 +135,7 @@ fun PresentationsScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.refresh(initial = false)
+                viewModel.refreshIfStale()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -345,8 +347,14 @@ fun PresentationsScreen(
                                         } else {
                                             baseUrl.trimEnd('/') + (if (item.coverUrl.startsWith("/")) item.coverUrl else "/${item.coverUrl}")
                                         }
+                                        val coverRequest = remember(coverFullUrl, context) {
+                                            ImageRequest.Builder(context)
+                                                .data(coverFullUrl)
+                                                .precision(Precision.INEXACT)
+                                                .build()
+                                        }
                                         AsyncImage(
-                                            model = coverFullUrl,
+                                            model = coverRequest,
                                             contentDescription = item.title,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize()

@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import site.sangyong.zhixu.core.util.currentEpochMillis
 import site.sangyong.zhixu.data.model.CategoryDto
 import site.sangyong.zhixu.data.model.PaperDto
 import site.sangyong.zhixu.data.repository.ZhixuGateway
@@ -53,10 +54,20 @@ class LibraryController(
     private val _uiState = MutableStateFlow(LibraryUiState())
     val uiState: StateFlow<LibraryUiState> = _uiState.asStateFlow()
 
+    private var lastRefreshSuccessMs: Long = 0L
+
     init {
         if (autoRefresh) {
             refresh(initial = true)
         }
+    }
+
+    fun refreshIfStale(minIntervalMs: Long = 10_000L) {
+        val now = currentEpochMillis()
+        if (lastRefreshSuccessMs > 0L && (now - lastRefreshSuccessMs) < minIntervalMs) {
+            return
+        }
+        refresh(initial = false)
     }
 
     fun refresh(initial: Boolean = false) {
@@ -80,6 +91,7 @@ class LibraryController(
                     }
                 overview.categories to rows
             }.onSuccess { (cats, rows) ->
+                lastRefreshSuccessMs = currentEpochMillis()
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
                     isRefreshing = false,

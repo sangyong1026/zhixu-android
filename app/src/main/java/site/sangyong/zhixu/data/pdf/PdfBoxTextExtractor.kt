@@ -46,7 +46,15 @@ object PdfBoxTextExtractor {
     @Volatile
     private var initialized = false
 
+    @Volatile
+    private var appContext: Context? = null
+
+    fun registerContext(context: Context) {
+        appContext = context.applicationContext
+    }
+
     fun ensureInitialized(context: Context) {
+        appContext = context.applicationContext
         if (!initialized) {
             synchronized(this) {
                 if (!initialized) {
@@ -57,9 +65,17 @@ object PdfBoxTextExtractor {
         }
     }
 
+    private fun ensureInitializedIfRegistered() {
+        val ctx = appContext ?: return
+        if (!initialized) {
+            ensureInitialized(ctx)
+        }
+    }
+
     suspend fun extractPageWords(pdfFile: File, pageNumber1Based: Int): List<PdfWordBox> =
         withContext(Dispatchers.IO) {
             if (!pdfFile.isFile) return@withContext emptyList()
+            ensureInitializedIfRegistered()
             runCatching {
                 PDDocument.load(pdfFile).use { document ->
                     if (pageNumber1Based !in 1..document.numberOfPages) return@withContext emptyList()
@@ -239,6 +255,7 @@ object PdfBoxTextExtractor {
      */
     suspend fun extractOutline(pdfFile: File): List<PdfOutlineEntry> = withContext(Dispatchers.IO) {
         if (!pdfFile.isFile) return@withContext emptyList()
+        ensureInitializedIfRegistered()
         runCatching {
             PDDocument.load(pdfFile).use { document ->
                 val root = document.documentCatalog?.documentOutline ?: return@withContext emptyList()
@@ -283,6 +300,7 @@ object PdfBoxTextExtractor {
     suspend fun searchDocument(pdfFile: File, query: String): List<PdfSearchHit> = withContext(Dispatchers.IO) {
         val needle = query.trim()
         if (needle.isEmpty() || !pdfFile.isFile) return@withContext emptyList()
+        ensureInitializedIfRegistered()
         runCatching {
             PDDocument.load(pdfFile).use { document ->
                 val total = document.numberOfPages
