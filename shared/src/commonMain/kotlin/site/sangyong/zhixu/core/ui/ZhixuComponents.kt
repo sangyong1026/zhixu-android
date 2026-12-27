@@ -1,5 +1,14 @@
 package site.sangyong.zhixu.core.ui
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -8,19 +17,25 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
@@ -33,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -219,16 +235,27 @@ fun ZhixuPrimaryButton(
     val fg = if (enabled) Color.White else ZhixuColors.InkSubtle
     val border = if (enabled) null else BorderStroke(0.6.dp, ZhixuColors.Hairline)
     val shape = RoundedCornerShape(12.dp)
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.965f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+        label = "btnScale"
+    )
 
     Box(
         modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
             .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
             .clip(shape)
             .clickable(
                 enabled = enabled,
                 role = Role.Button,
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interactionSource,
                 indication = ripple(bounded = true, color = Color.White),
                 onClick = onClick
             ),
@@ -366,8 +393,18 @@ fun ZhixuCard(
         )
     if (onLongClick != null) {
         val haptic = LocalHapticFeedback.current
+        val interactionSource = remember { MutableInteractionSource() }
+        val pressed by interactionSource.collectIsPressedAsState()
+        val scale by animateFloatAsState(
+            targetValue = if (pressed && enabled) 0.985f else 1f,
+            animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+            label = "cardScale"
+        )
         Surface(
-            modifier = shadowModifier,
+            modifier = shadowModifier.graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            },
             shape = shape,
             color = backgroundColor,
             border = border,
@@ -379,6 +416,8 @@ fun ZhixuCard(
                     .clip(shape)
                     .combinedClickable(
                         enabled = enabled,
+                        interactionSource = interactionSource,
+                        indication = ripple(bounded = true),
                         onClick = { onClick?.invoke() },
                         onLongClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -390,10 +429,21 @@ fun ZhixuCard(
             )
         }
     } else if (onClick != null) {
+        val interactionSource = remember { MutableInteractionSource() }
+        val pressed by interactionSource.collectIsPressedAsState()
+        val scale by animateFloatAsState(
+            targetValue = if (pressed && enabled) 0.985f else 1f,
+            animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+            label = "cardScale"
+        )
         Surface(
             onClick = onClick,
             enabled = enabled,
-            modifier = shadowModifier,
+            interactionSource = interactionSource,
+            modifier = shadowModifier.graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            },
             shape = shape,
             color = backgroundColor,
             border = border,
@@ -473,6 +523,148 @@ fun ZhixuStatusPill(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+    }
+}
+
+@Composable
+private fun rememberSkeletonPulseAlpha(): Float {
+    val transition = rememberInfiniteTransition(label = "zhixuSkeleton")
+    val alpha by transition.animateFloat(
+        initialValue = 0.42f,
+        targetValue = 0.85f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulseAlpha"
+    )
+    return alpha
+}
+
+@Composable
+fun ZhixuSkeletonBlock(
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 8.dp,
+    alpha: Float = rememberSkeletonPulseAlpha()
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(cornerRadius))
+            .background(ZhixuColors.PanelBg.copy(alpha = alpha))
+    )
+}
+
+@Composable
+fun ZhixuHomeSkeleton(modifier: Modifier = Modifier) {
+    val alpha = rememberSkeletonPulseAlpha()
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        ZhixuCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ZhixuSkeletonBlock(
+                    modifier = Modifier
+                        .width(62.dp)
+                        .aspectRatio(96f / 136f),
+                    cornerRadius = 10.dp,
+                    alpha = alpha
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ZhixuSkeletonBlock(modifier = Modifier.width(68.dp).height(14.dp), cornerRadius = 6.dp, alpha = alpha)
+                    ZhixuSkeletonBlock(modifier = Modifier.fillMaxWidth(0.95f).height(16.dp), alpha = alpha)
+                    ZhixuSkeletonBlock(modifier = Modifier.fillMaxWidth(0.7f).height(16.dp), alpha = alpha)
+                    ZhixuSkeletonBlock(modifier = Modifier.fillMaxWidth().height(6.dp), cornerRadius = 3.dp, alpha = alpha)
+                }
+            }
+        }
+        ZhixuCard {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                repeat(3) { idx ->
+                    if (idx > 0) ZhixuHairline()
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ZhixuSkeletonBlock(modifier = Modifier.fillMaxWidth(0.88f).height(15.dp), alpha = alpha)
+                        ZhixuSkeletonBlock(modifier = Modifier.fillMaxWidth(0.45f).height(12.dp), alpha = alpha)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ZhixuLibrarySkeleton(modifier: Modifier = Modifier) {
+    val alpha = rememberSkeletonPulseAlpha()
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        repeat(5) {
+            ZhixuCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ZhixuSkeletonBlock(
+                        modifier = Modifier
+                            .width(54.dp)
+                            .aspectRatio(96f / 136f),
+                        cornerRadius = 10.dp,
+                        alpha = alpha
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ZhixuSkeletonBlock(modifier = Modifier.fillMaxWidth(0.92f).height(15.dp), alpha = alpha)
+                        ZhixuSkeletonBlock(modifier = Modifier.fillMaxWidth(0.62f).height(15.dp), alpha = alpha)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ZhixuSkeletonBlock(modifier = Modifier.width(52.dp).height(12.dp), cornerRadius = 6.dp, alpha = alpha)
+                            ZhixuSkeletonBlock(modifier = Modifier.width(68.dp).height(12.dp), cornerRadius = 6.dp, alpha = alpha)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ZhixuPresentationsSkeleton(modifier: Modifier = Modifier) {
+    val alpha = rememberSkeletonPulseAlpha()
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        repeat(3) {
+            ZhixuCard {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ZhixuSkeletonBlock(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(16f / 9f),
+                        cornerRadius = 14.dp,
+                        alpha = alpha
+                    )
+                    ZhixuSkeletonBlock(modifier = Modifier.fillMaxWidth(0.76f).height(16.dp), alpha = alpha)
+                    ZhixuSkeletonBlock(modifier = Modifier.fillMaxWidth(0.42f).height(12.dp), alpha = alpha)
+                }
+            }
         }
     }
 }

@@ -50,14 +50,17 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.ui.draw.clip
+import android.view.HapticFeedbackConstants
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -489,9 +492,23 @@ private fun ZhixuRootApp(
         }
     }
 
-    val navigateToBottomTab: (String) -> Unit = remember(navController) {
+    var homeScrollTopNonce by remember { mutableIntStateOf(0) }
+    var libraryScrollTopNonce by remember { mutableIntStateOf(0) }
+    var presentationsScrollTopNonce by remember { mutableIntStateOf(0) }
+    var agentScrollBottomNonce by remember { mutableIntStateOf(0) }
+    val rootView = LocalView.current
+
+    val navigateToBottomTab: (String) -> Unit = remember(navController, rootView) {
         { route ->
-            if (navController.currentDestination?.route != route) {
+            rootView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            if (navController.currentDestination?.route == route) {
+                when (route) {
+                    Routes.HOME -> homeScrollTopNonce++
+                    Routes.LIBRARY -> libraryScrollTopNonce++
+                    Routes.PRESENTATIONS -> presentationsScrollTopNonce++
+                    Routes.ASSISTANT -> agentScrollBottomNonce++
+                }
+            } else {
                 navController.navigate(route) {
                     popUpTo(Routes.HOME) { saveState = true }
                     launchSingleTop = true
@@ -723,6 +740,7 @@ private fun ZhixuRootApp(
                         viewModel = vm,
                         runningAgentTask = runningAgentBanner,
                         hasUpdateAvailable = availableUpdate != null,
+                        scrollToTopNonce = homeScrollTopNonce,
                         onOpenRunningAgent = { taskId ->
                             agentCoordinator.openBannerTask(taskId)
                             navigateToBottomTab(Routes.ASSISTANT)
@@ -743,6 +761,7 @@ private fun ZhixuRootApp(
                     LibraryScreen(
                         viewModel = vm,
                         baseUrl = serverOrigin,
+                        scrollToTopNonce = libraryScrollTopNonce,
                         onOpenPaper = navigateToPaper,
                         onPickLocalPdf = { openDocPicker.launch(arrayOf("application/pdf")) }
                     )
@@ -756,6 +775,7 @@ private fun ZhixuRootApp(
                         viewModel = vm,
                         baseUrl = serverOrigin,
                         previewMode = appSettings.deckPreviewMode,
+                        scrollToTopNonce = presentationsScrollTopNonce,
                         onOpenSpeaker = { sid -> navController.navigate(Routes.speaker(sid)) },
                         onOpenInstantPreview = { title, url, kind, targetId, pdfExportable ->
                             navController.navigate(
@@ -791,6 +811,7 @@ private fun ZhixuRootApp(
                         repo = repo,
                         baseUrl = serverOrigin,
                         isStandaloneModal = false,
+                        scrollToBottomNonce = agentScrollBottomNonce,
                         onOpenWebPreview = { title, url, draftId, htmlPath ->
                             val kind = if (draftId.isNotBlank()) "draft" else ""
                             navController.navigate(

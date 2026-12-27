@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -75,6 +76,7 @@ import site.sangyong.zhixu.core.theme.ZhixuSerif
 import site.sangyong.zhixu.core.ui.ZhixuBrandMark
 import site.sangyong.zhixu.core.ui.ZhixuCard
 import site.sangyong.zhixu.core.ui.ZhixuHairline
+import site.sangyong.zhixu.core.ui.ZhixuHomeSkeleton
 import site.sangyong.zhixu.core.ui.ZhixuIconButton
 import site.sangyong.zhixu.core.ui.ZhixuLightButton
 import site.sangyong.zhixu.core.ui.ZhixuPrimaryButton
@@ -89,6 +91,7 @@ fun HomeScreen(
     viewModel: HomeViewModel,
     runningAgentTask: RunningAgentBanner? = null,
     hasUpdateAvailable: Boolean = false,
+    scrollToTopNonce: Int = 0,
     onOpenRunningAgent: (taskId: String) -> Unit = {},
     onDismissAgentBanner: () -> Unit = {},
     onOpenSpeaker: (sid: String) -> Unit,
@@ -99,7 +102,14 @@ fun HomeScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
+    val listState = rememberLazyListState()
     var selectedSessionIdx by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(scrollToTopNonce) {
+        if (scrollToTopNonce > 0) {
+            listState.animateScrollToItem(0)
+        }
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -198,15 +208,14 @@ fun HomeScreen(
             modifier = Modifier.weight(1f)
         ) {
             if (state.isLoading) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = ZhixuColors.CinnabarRed)
-                }
+                ZhixuHomeSkeleton(modifier = Modifier.fillMaxSize())
             } else {
                 val activeSessions = state.activeSessions
                 val hasLiveDemo = activeSessions.isNotEmpty()
                 val chosenSession = activeSessions.getOrNull(selectedSessionIdx.coerceIn(0, (activeSessions.size - 1).coerceAtLeast(0)))
 
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)

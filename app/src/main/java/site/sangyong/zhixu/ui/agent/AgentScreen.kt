@@ -3,6 +3,7 @@ package site.sangyong.zhixu.ui.agent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.view.HapticFeedbackConstants
 import android.webkit.MimeTypeMap
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -71,6 +72,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -152,6 +155,7 @@ fun AgentScreen(
     repo: ZhixuRepository,
     baseUrl: String,
     isStandaloneModal: Boolean,
+    scrollToBottomNonce: Int = 0,
     onBack: (() -> Unit)? = null,
     onOpenWebPreview: (title: String, url: String, draftId: String, localHtmlPath: String) -> Unit,
     onOpenNativePdfPreview: (title: String, localPdf: File) -> Unit
@@ -163,6 +167,7 @@ fun AgentScreen(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val lifecycleOwner = LocalLifecycleOwner.current
+    val focusManager = LocalFocusManager.current
 
     var showHistorySheet by remember { mutableStateOf(false) }
     var showAttachmentSheet by remember { mutableStateOf(false) }
@@ -213,6 +218,9 @@ fun AgentScreen(
     var autoScrollEnabled by remember { mutableStateOf(true) }
 
     LaunchedEffect(listState.isScrollInProgress, isNearBottom) {
+        if (listState.isScrollInProgress) {
+            focusManager.clearFocus()
+        }
         if (listState.isScrollInProgress && !isNearBottom) {
             autoScrollEnabled = false
         } else if (isNearBottom) {
@@ -246,6 +254,13 @@ fun AgentScreen(
         if (latestTaskId != null) {
             autoScrollEnabled = true
             scrollToConversationBottom(animate = false)
+        }
+    }
+
+    LaunchedEffect(scrollToBottomNonce) {
+        if (scrollToBottomNonce > 0) {
+            autoScrollEnabled = true
+            scrollToConversationBottom(animate = true)
         }
     }
 
@@ -1507,11 +1522,13 @@ private fun EditorialAssistantTurn(
         content()
 
         if (showCopy) {
+            val copyView = LocalView.current
             Box(
                 modifier = Modifier
                     .size(30.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .clickable {
+                        copyView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         onCopy()
                         copied = true
                     },
@@ -2067,6 +2084,8 @@ private fun EditorialComposerDock(
     val composerText by remember(coordinator) {
         coordinator.uiState.map { it.composerText }.distinctUntilChanged()
     }.collectAsState(initial = coordinator.uiState.value.composerText)
+    val dockView = LocalView.current
+    val dockFocusManager = LocalFocusManager.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -2244,7 +2263,10 @@ private fun EditorialComposerDock(
                                 .size(38.dp)
                                 .clip(CircleShape)
                                 .background(if (activeStop) ZhixuColors.CinnabarRed else ZhixuColors.PanelBg)
-                                .clickable(enabled = activeStop) { onCancel() },
+                                .clickable(enabled = activeStop) {
+                                    dockView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    onCancel()
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -2261,7 +2283,11 @@ private fun EditorialComposerDock(
                                 .size(38.dp)
                                 .clip(CircleShape)
                                 .background(if (canSend) ZhixuColors.CinnabarRed else ZhixuColors.PanelBg)
-                                .clickable(enabled = canSend) { onSend() },
+                                .clickable(enabled = canSend) {
+                                    dockView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    dockFocusManager.clearFocus()
+                                    onSend()
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             if (state.isSending) {

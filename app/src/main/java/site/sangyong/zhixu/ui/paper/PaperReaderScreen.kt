@@ -1,6 +1,7 @@
 package site.sangyong.zhixu.ui.paper
 
 import android.content.Intent
+import android.view.HapticFeedbackConstants
 import android.graphics.Bitmap
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.fadeIn
@@ -69,6 +70,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -89,6 +92,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
@@ -166,6 +170,8 @@ fun PaperReaderScreen(
     val view = LocalView.current
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val focusManager = LocalFocusManager.current
+    val searchFocusRequester = remember { FocusRequester() }
 
     DisposableEffect(view, appSettings.keepScreenOn) {
         val prev = view.keepScreenOn
@@ -176,6 +182,11 @@ fun PaperReaderScreen(
     var showAnnotationsSheet by remember { mutableStateOf(false) }
     var showTocSheet by remember { mutableStateOf(false) }
     var showSearchBar by remember { mutableStateOf(false) }
+    LaunchedEffect(showSearchBar) {
+        if (showSearchBar) {
+            runCatching { searchFocusRequester.requestFocus() }
+        }
+    }
     var showSearchHitsSheet by remember { mutableStateOf(false) }
     var pageJumpInput by remember(state.currentPage) { mutableStateOf(state.currentPage.toString()) }
     var showComposerSheet by remember { mutableStateOf(false) }
@@ -309,7 +320,10 @@ fun PaperReaderScreen(
                 icon = if (state.bookmarked) Lucide.BookmarkCheck else Lucide.Bookmark,
                 contentDescription = if (state.bookmarked) "取消收藏" else "收藏书签",
                 tint = if (state.bookmarked) ZhixuColors.CinnabarRed else ZhixuColors.InkMuted,
-                onClick = viewModel::toggleBookmark
+                onClick = {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    viewModel.toggleBookmark()
+                }
             )
 
             CompactTopAction(
@@ -366,12 +380,16 @@ fun PaperReaderScreen(
                                 value = state.searchQuery,
                                 onValueChange = viewModel::updateSearchQuery,
                                 singleLine = true,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
                                 textStyle = MaterialTheme.typography.bodyMedium.copy(
                                     fontSize = 13.sp,
                                     color = ZhixuColors.InkPrimary
                                 ),
                                 cursorBrush = SolidColor(ZhixuColors.CinnabarRed),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(searchFocusRequester)
                             )
                         }
                         if (state.isSearching) {
@@ -539,7 +557,10 @@ fun PaperReaderScreen(
                         effectiveFilter = effectiveFilter,
                         onVisiblePageChanged = viewModel::onVisiblePageChanged,
                         onZoomChanged = viewModel::onZoomChanged,
-                        onQuickHighlight = viewModel::quickSaveHighlightDirect,
+                        onQuickHighlight = { page, quote, rects ->
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            viewModel.quickSaveHighlightDirect(page, quote, rects)
+                        },
                         onAnnotateSelection = { page, quote, rects ->
                             openComposer(
                                 mode = AnnotationComposerMode.HIGHLIGHT,

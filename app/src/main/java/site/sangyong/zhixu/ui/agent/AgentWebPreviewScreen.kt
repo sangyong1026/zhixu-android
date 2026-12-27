@@ -16,6 +16,10 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -35,6 +39,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -45,6 +50,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -106,6 +112,11 @@ fun AgentWebPreviewScreen(
     val scope = rememberCoroutineScope()
     val view = LocalView.current
     var isPageLoading by remember { mutableStateOf(true) }
+    var loadProgress by remember { mutableIntStateOf(0) }
+    val animatedProgress by animateFloatAsState(
+        targetValue = (loadProgress.coerceIn(0, 100) / 100f),
+        label = "webProgress"
+    )
     var exportingPdf by remember { mutableStateOf(false) }
     var exportStatus by remember { mutableStateOf("导出中") }
     var exportError by remember { mutableStateOf<String?>(null) }
@@ -396,6 +407,11 @@ fun AgentWebPreviewScreen(
                             settings.textZoom = textZoomPct
                         }
                         webChromeClient = object : WebChromeClient() {
+                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                loadProgress = newProgress
+                                if (newProgress >= 100) isPageLoading = false
+                            }
+
                             override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
                                 if (view == null) {
                                     callback?.onCustomViewHidden()
@@ -450,16 +466,22 @@ fun AgentWebPreviewScreen(
             )
             }
 
-            if (isPageLoading) {
-                Column(
+            androidx.compose.animation.AnimatedVisibility(
+                visible = isPageLoading && loadProgress < 100,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+            ) {
+                LinearProgressIndicator(
+                    progress = { animatedProgress.coerceAtLeast(0.05f) },
+                    color = ZhixuColors.CinnabarRed,
+                    trackColor = Color.Transparent,
                     modifier = Modifier
-                        .fillMaxSize()
-                        .background(ZhixuColors.PaperBg.copy(alpha = 0.88f)),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    CircularProgressIndicator(color = ZhixuColors.CinnabarRed)
-                }
+                        .fillMaxWidth()
+                        .height(2.5.dp)
+                )
             }
         }
     }

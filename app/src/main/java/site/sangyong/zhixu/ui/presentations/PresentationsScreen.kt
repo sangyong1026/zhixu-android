@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -38,6 +39,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -90,6 +92,7 @@ import site.sangyong.zhixu.core.ui.ZhixuFormatBadge
 import site.sangyong.zhixu.core.ui.ZhixuHairline
 import site.sangyong.zhixu.core.ui.ZhixuIconButton
 import site.sangyong.zhixu.core.ui.ZhixuLightButton
+import site.sangyong.zhixu.core.ui.ZhixuPresentationsSkeleton
 import site.sangyong.zhixu.core.ui.ZhixuPrimaryButton
 import site.sangyong.zhixu.data.prefs.DeckPreviewMode
 import java.io.File
@@ -100,6 +103,7 @@ fun PresentationsScreen(
     viewModel: PresentationsViewModel,
     baseUrl: String,
     previewMode: DeckPreviewMode = DeckPreviewMode.INSTANT_WEB,
+    scrollToTopNonce: Int = 0,
     onOpenSpeaker: (sid: String) -> Unit,
     onOpenInstantPreview: (title: String, url: String, kind: String, targetId: String, pdfExportable: Boolean) -> Unit,
     onOpenNativePdfPreview: (title: String, localPdf: File) -> Unit,
@@ -109,6 +113,23 @@ fun PresentationsScreen(
     val builtinFontSp by viewModel.builtinFontSp.collectAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
+    val listState = rememberLazyListState()
+    var kindFilter by remember { mutableStateOf("all") } // "all" | "published" | "draft"
+    val hasDrafts = remember(state.items) { state.items.any { it.kind == "draft" } }
+    val hasPublished = remember(state.items) { state.items.any { it.kind == "published" } }
+    val filteredItems = remember(state.items, kindFilter, hasDrafts, hasPublished) {
+        if (!(hasDrafts && hasPublished) || kindFilter == "all") {
+            state.items
+        } else {
+            state.items.filter { it.kind == kindFilter }
+        }
+    }
+
+    LaunchedEffect(scrollToTopNonce) {
+        if (scrollToTopNonce > 0) {
+            listState.animateScrollToItem(0)
+        }
+    }
     var popupItem by remember { mutableStateOf<PresentationCardItem?>(null) }
     var confirmDeleteDraft by remember { mutableStateOf<PresentationCardItem?>(null) }
     var confirmPublishedAction by remember { mutableStateOf<PresentationCardItem?>(null) }
@@ -185,17 +206,45 @@ fun PresentationsScreen(
             }
         }
 
+        if (hasDrafts && hasPublished) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf("all" to "全部", "published" to "已发布", "draft" to "草稿").forEach { (key, label) ->
+                    val selected = kindFilter == key
+                    Surface(
+                        shape = CircleShape,
+                        color = if (selected) ZhixuColors.InkPrimary else ZhixuColors.SheetWhite,
+                        border = BorderStroke(0.6.dp, if (selected) ZhixuColors.InkPrimary else ZhixuColors.Hairline),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { kindFilter = key }
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) ZhixuColors.PaperBg else ZhixuColors.InkPrimary,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+        }
+
         PullToRefreshBox(
             isRefreshing = state.isRefreshing,
             onRefresh = { viewModel.refresh(initial = false) },
             modifier = Modifier.weight(1f)
         ) {
             if (state.isLoading) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = ZhixuColors.CinnabarRed)
-                }
+                ZhixuPresentationsSkeleton(modifier = Modifier.fillMaxSize())
             } else {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -310,7 +359,7 @@ fun PresentationsScreen(
                         }
                     }
 
-                    items(state.items, key = { "${it.kind}:${it.id}" }, contentType = { "presentation_card" }) { item ->
+                    items(filteredItems, key = { "${it.kind}:${it.id}" }, contentType = { "presentation_card" }) { item ->
                         val isBusy = state.busyItemId == item.id
                         val preferInstant = previewMode == DeckPreviewMode.INSTANT_WEB && item.supportsInstantWebPreview
                         val cardAction: (() -> Unit)? = when {

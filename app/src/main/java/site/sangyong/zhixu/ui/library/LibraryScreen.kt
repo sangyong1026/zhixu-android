@@ -20,9 +20,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -38,6 +41,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,7 +53,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -76,6 +82,8 @@ import site.sangyong.zhixu.core.theme.ZhixuSerif
 import site.sangyong.zhixu.core.ui.ZhixuCard
 import site.sangyong.zhixu.core.ui.ZhixuHairline
 import site.sangyong.zhixu.core.ui.ZhixuIconButton
+import site.sangyong.zhixu.core.ui.ZhixuLibrarySkeleton
+import site.sangyong.zhixu.core.ui.ZhixuLightButton
 import site.sangyong.zhixu.core.ui.ZhixuPrimaryButton
 import site.sangyong.zhixu.data.model.CategoryDto
 import site.sangyong.zhixu.data.model.PaperDto
@@ -86,11 +94,29 @@ import site.sangyong.zhixu.ui.home.PaperThumbnailBox
 fun LibraryScreen(
     viewModel: LibraryViewModel,
     baseUrl: String,
+    scrollToTopNonce: Int = 0,
     onOpenPaper: (PaperDto) -> Unit,
     onPickLocalPdf: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
+    val listState = rememberLazyListState()
+    val focusManager = LocalFocusManager.current
+    val filtered = remember(state.allPapers, state.selectedCategoryId, state.searchQuery) {
+        state.filteredPapers
+    }
+    val hasActiveFilter = state.searchQuery.isNotBlank() || state.selectedCategoryId != null
+
+    LaunchedEffect(scrollToTopNonce) {
+        if (scrollToTopNonce > 0) {
+            listState.animateScrollToItem(0)
+        }
+    }
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) {
+            focusManager.clearFocus()
+        }
+    }
     var showCategoryManager by remember { mutableStateOf(false) }
     var newCategoryName by remember { mutableStateOf("") }
     var confirmDeleteCategory by remember { mutableStateOf<CategoryDto?>(null) }
@@ -131,7 +157,10 @@ fun LibraryScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text("文献资料库", style = MaterialTheme.typography.titleLarge)
-                    Text("${state.allPapers.size} 篇", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        text = if (hasActiveFilter) "找到 ${filtered.size} / ${state.allPapers.size} 篇" else "${state.allPapers.size} 篇",
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
 
                 Surface(
@@ -188,6 +217,8 @@ fun LibraryScreen(
                             value = state.searchQuery,
                             onValueChange = viewModel::updateSearchQuery,
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
                             textStyle = MaterialTheme.typography.bodyMedium.copy(
                                 fontSize = 13.5.sp,
                                 color = ZhixuColors.InkPrimary
@@ -263,14 +294,10 @@ fun LibraryScreen(
             modifier = Modifier.weight(1f)
         ) {
             if (state.isLoading) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = ZhixuColors.CinnabarRed)
-                }
+                ZhixuLibrarySkeleton(modifier = Modifier.fillMaxSize())
             } else {
-                val filtered = remember(state.allPapers, state.selectedCategoryId, state.searchQuery) {
-                    state.filteredPapers
-                }
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -333,9 +360,21 @@ fun LibraryScreen(
                     if (filtered.isEmpty()) {
                         item {
                             ZhixuCard {
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text("没有匹配的论文", style = MaterialTheme.typography.titleSmall)
                                     Text("尝试切换分类筛选，或点击右上角「导入 PDF」从本机/微信添加论文。", style = MaterialTheme.typography.bodySmall)
+                                    if (hasActiveFilter) {
+                                        ZhixuLightButton(
+                                            onClick = {
+                                                viewModel.updateSearchQuery("")
+                                                viewModel.selectCategory(null)
+                                            },
+                                            activeTint = true,
+                                            chromeHeight = 32.dp
+                                        ) {
+                                            Text("清除筛选", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
                                 }
                             }
                         }
