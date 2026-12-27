@@ -8,9 +8,16 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -39,6 +46,7 @@ data class AuthBootstrapSnapshot(
 
 class AppPreferences(private val context: Context) {
     private val json = Json { ignoreUnknownKeys = true }
+    private val prefsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     companion object {
         const val DEFAULT_BASE_URL = "https://zhixu.sangyong.site"
@@ -94,12 +102,12 @@ class AppPreferences(private val context: Context) {
 
     val baseUrlFlow: Flow<String> = context.dataStore.data.map { prefs ->
         normalizeBaseUrl(prefs[KEY_BASE_URL] ?: DEFAULT_BASE_URL)
-    }
+    }.distinctUntilChanged()
 
-    val usernameFlow: Flow<String?> = context.dataStore.data.map { it[KEY_USERNAME] }
-    val builtinFontSpFlow: Flow<Float> = context.dataStore.data.map { it[KEY_BUILTIN_FONT] ?: 19f }
+    val usernameFlow: Flow<String?> = context.dataStore.data.map { it[KEY_USERNAME] }.distinctUntilChanged()
+    val builtinFontSpFlow: Flow<Float> = context.dataStore.data.map { it[KEY_BUILTIN_FONT] ?: 19f }.distinctUntilChanged()
 
-    val appSettingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
+    private val rawAppSettingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
         AppSettings(
             themeMode = AppThemeMode.fromKey(prefs[KEY_THEME_MODE]),
             pdfColorFilterMode = PdfColorFilterMode.fromKey(prefs[KEY_PDF_COLOR_FILTER]),
@@ -114,9 +122,17 @@ class AppPreferences(private val context: Context) {
             notifyAgentResult = prefs[KEY_NOTIFY_AGENT] ?: true,
             notifySpeakerLive = prefs[KEY_NOTIFY_SPEAKER] ?: true
         )
-    }
+    }.distinctUntilChanged()
 
-    suspend fun getAppSettings(): AppSettings = appSettingsFlow.first()
+    val appSettingsState: StateFlow<AppSettings> = rawAppSettingsFlow.stateIn(
+        scope = prefsScope,
+        started = SharingStarted.Eagerly,
+        initialValue = AppSettings()
+    )
+
+    val appSettingsFlow: Flow<AppSettings> = appSettingsState
+
+    suspend fun getAppSettings(): AppSettings = rawAppSettingsFlow.first()
 
     suspend fun loadAuthBootstrapSnapshot(): AuthBootstrapSnapshot {
         val prefs = context.dataStore.data.first()

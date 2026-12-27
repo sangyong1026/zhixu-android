@@ -1294,8 +1294,11 @@ private fun ActiveTaskTurnBlock(
         AgentOutputParser.webSources(task.output)
     }
 
-    val copyableMarkdown = blocks.filterIsInstance<AgentSurfaceBlock.MarkdownProse>()
-        .joinToString("\n\n") { it.markdown }
+    val copyableMarkdown = remember(blocks, isRunning) {
+        if (isRunning) ""
+        else blocks.filterIsInstance<AgentSurfaceBlock.MarkdownProse>()
+            .joinToString("\n\n") { it.markdown }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         if (task.instruction.isNotBlank()) {

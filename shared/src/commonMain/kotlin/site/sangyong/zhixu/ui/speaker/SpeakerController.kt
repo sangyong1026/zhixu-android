@@ -2,6 +2,9 @@ package site.sangyong.zhixu.ui.speaker
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -99,11 +102,15 @@ class SpeakerController(
 
     private suspend fun loadNotesAndSyncPdf() {
         val nextNotes = repo.getSpeakerNotes(sid)
-        val rememberedSrc = repo.getSpeakerSource(nextNotes.key)
-        val dismissed = repo.getDismissedUnmappedIds()
-
-        val modeMap = nextNotes.sources.associate { s ->
-            s.id to repo.getSpeakerReadingMode(nextNotes.key, s.id)
+        val (rememberedSrc, dismissed, modeMap) = coroutineScope {
+            val remDef = async { repo.getSpeakerSource(nextNotes.key) }
+            val disDef = async { repo.getDismissedUnmappedIds() }
+            val modesDef = async {
+                nextNotes.sources.map { s ->
+                    async { s.id to repo.getSpeakerReadingMode(nextNotes.key, s.id) }
+                }.awaitAll().toMap()
+            }
+            Triple(remDef.await(), disDef.await(), modesDef.await())
         }
 
         val updated = SpeakerStateMachine.onNotesLoaded(

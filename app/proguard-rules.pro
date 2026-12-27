@@ -29,8 +29,11 @@
 -dontwarn org.openjsse.**
 -dontwarn javax.annotation.**
 
-# PDFBox-Android (uses reflection/resource loaders)
--keep class com.tom_roush.pdfbox.** { *; }
+# PDFBox-Android (only keep reflection-loaded packages)
+-keep class com.tom_roush.pdfbox.android.** { *; }
+-keep class com.tom_roush.pdfbox.contentstream.operator.** { *; }
+-keep class com.tom_roush.pdfbox.pdmodel.font.** { *; }
+-keep class com.tom_roush.fontbox.** { *; }
 -dontwarn com.tom_roush.pdfbox.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.apache.commons.**

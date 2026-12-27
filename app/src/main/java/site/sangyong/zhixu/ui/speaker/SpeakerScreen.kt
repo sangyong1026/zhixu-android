@@ -99,9 +99,11 @@ import com.composables.icons.lucide.RotateCcw
 import com.composables.icons.lucide.SlidersHorizontal
 import com.composables.icons.lucide.WifiOff
 import com.composables.icons.lucide.X
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import me.saket.telephoto.zoomable.ZoomSpec
 import me.saket.telephoto.zoomable.rememberZoomableState
 import me.saket.telephoto.zoomable.zoomable
@@ -519,18 +521,25 @@ fun SpeakerScreen(
                             }
                         }
                         else -> {
-                            val rawHtml = remember(state.localHtmlPath) {
-                                state.localHtmlPath?.let { path ->
-                                    runCatching { File(path).readText(Charsets.UTF_8) }.getOrNull()
-                                }.orEmpty()
+                            val rawHtml by produceState<String?>(initialValue = null, state.localHtmlPath) {
+                                value = withContext(Dispatchers.IO) {
+                                    state.localHtmlPath?.let { path ->
+                                        runCatching { File(path).readText(Charsets.UTF_8) }.getOrNull()
+                                    }.orEmpty()
+                                }
                             }
-                            if (rawHtml.isBlank()) {
+                            val loadedHtml = rawHtml
+                            if (loadedHtml == null) {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(color = ZhixuColors.CinnabarRed)
+                                }
+                            } else if (loadedHtml.isBlank()) {
                                 Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) {
                                     Text("这份讲稿没有可显示的内容。", fontSize = 13.sp, color = ZhixuColors.InkMuted)
                                 }
                             } else {
                                 SpeakerHtmlReaderView(
-                                    rawHtml = rawHtml,
+                                    rawHtml = loadedHtml,
                                     isDark = isDark,
                                     builtinFontSp = builtinFontSp,
                                     activeAnchor = if (state.isEffectivelyIndependent) null else state.activeHtmlAnchor,
@@ -1101,8 +1110,10 @@ private fun SpeakerHtmlReaderView(
     expandThresholdPx: Float,
     onAuxExpandedChange: (Boolean) -> Unit
 ) {
-    val preparedHtml = remember(rawHtml, isDark) {
-        SpeakerHtmlSanitizer.prepareDocumentHtml(rawHtml, isDark)
+    val preparedHtml by produceState(initialValue = "", rawHtml, isDark) {
+        value = withContext(Dispatchers.Default) {
+            SpeakerHtmlSanitizer.prepareDocumentHtml(rawHtml, isDark)
+        }
     }
     val textZoomPct = remember(builtinFontSp) {
         ((builtinFontSp / 18f) * 100f).roundToInt().coerceIn(75, 165)
@@ -1211,7 +1222,7 @@ private fun SpeakerHtmlReaderView(
                     webView.settings.textZoom = textZoomPct
                 }
                 val docKey = "${preparedHtml.hashCode()}_$isDark"
-                if (loadedKey != docKey) {
+                if (preparedHtml.isNotEmpty() && loadedKey != docKey) {
                     loadedKey = docKey
                     pageReady = false
                     webView.loadDataWithBaseURL(

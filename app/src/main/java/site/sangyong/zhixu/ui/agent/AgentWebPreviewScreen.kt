@@ -46,6 +46,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -70,7 +71,9 @@ import com.composables.icons.lucide.FileText
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.SlidersHorizontal
 import com.composables.icons.lucide.X
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import site.sangyong.zhixu.core.theme.ZhixuColors
 import site.sangyong.zhixu.core.ui.ZhixuHairline
 import site.sangyong.zhixu.core.ui.ZhixuIconButton
@@ -317,6 +320,26 @@ fun AgentWebPreviewScreen(
         val targetOrigin = remember(targetUrl) { originKey(targetUrl) }
         val isDarkTheme = ZhixuColors.IsDark
 
+        val preparedLocalHtml by produceState<String?>(
+            initialValue = if (localHtmlPath.isBlank()) "" else null,
+            localHtmlPath,
+            isSpeakerDoc,
+            isDarkTheme
+        ) {
+            value = if (localHtmlPath.isBlank()) {
+                ""
+            } else {
+                withContext(Dispatchers.IO) {
+                    val rawContent = runCatching { File(localHtmlPath).readText(Charsets.UTF_8) }.getOrDefault("")
+                    if (isSpeakerDoc) {
+                        SpeakerHtmlSanitizer.prepareDocumentHtml(rawContent, isDarkTheme)
+                    } else {
+                        rawContent
+                    }
+                }
+            }
+        }
+
         LaunchedEffect(webViewRef, isSpeakerDoc, textZoomPct) {
             val wv = webViewRef ?: return@LaunchedEffect
             if (isSpeakerDoc && wv.settings.textZoom != textZoomPct) {
@@ -330,6 +353,8 @@ fun AgentWebPreviewScreen(
                 .fillMaxWidth()
                 .background(ZhixuColors.PaperBg)
         ) {
+            val readyHtml = preparedLocalHtml
+            if (readyHtml != null) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
@@ -346,7 +371,6 @@ fun AgentWebPreviewScreen(
                             }
                             cm.setCookie(originUrl, headerVal)
                         }
-                        cm.flush()
                     }
 
                     WebView(ctx).apply {
@@ -361,6 +385,7 @@ fun AgentWebPreviewScreen(
                         settings.javaScriptEnabled = !isSpeakerDoc
                         settings.domStorageEnabled = !isSpeakerDoc
                         settings.blockNetworkLoads = isSpeakerDoc
+                        settings.mediaPlaybackRequiresUserGesture = false
                         settings.loadWithOverviewMode = true
                         settings.useWideViewPort = true
                         settings.builtInZoomControls = true
@@ -410,14 +435,7 @@ fun AgentWebPreviewScreen(
                         }
 
                         if (localHtmlPath.isNotBlank()) {
-                            val htmlFile = File(localHtmlPath)
-                            val rawContent = runCatching { htmlFile.readText() }.getOrDefault("")
-                            val finalHtml = if (isSpeakerDoc) {
-                                SpeakerHtmlSanitizer.prepareDocumentHtml(rawContent, isDarkTheme)
-                            } else {
-                                rawContent
-                            }
-                            loadDataWithBaseURL("https://zhixu.local/", finalHtml, "text/html", "utf-8", null)
+                            loadDataWithBaseURL("https://zhixu.local/", readyHtml, "text/html", "utf-8", null)
                         } else if (targetUrl.isNotBlank()) {
                             loadUrl(targetUrl)
                         }
@@ -430,6 +448,7 @@ fun AgentWebPreviewScreen(
                     }
                 }
             )
+            }
 
             if (isPageLoading) {
                 Column(
