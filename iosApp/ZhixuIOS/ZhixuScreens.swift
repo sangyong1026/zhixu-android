@@ -2993,41 +2993,44 @@ struct ZhixuAgentView: View {
                     }
                 }
                 ToolbarItem(placement: .principal) {
-                    Text(store.agentState.thread?.title?.isEmpty == false ? (store.agentState.thread?.title ?? "AI 助手") : "AI 助手")
-                        .font(.zhixuSerif(16.5, weight: .bold))
-                        .foregroundStyle(Color.zhixuInkPrimary)
-                        .lineLimit(1)
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: 4) {
-                        if let activeId = store.agentState.activeConversationId, !activeId.isEmpty {
-                            Menu {
-                                Button {
-                                    composerDraft = ""
-                                    store.bridge.agentCoordinator.startNewConversation(keepAttachments: false)
-                                } label: {
-                                    Label("新建对话", systemImage: "square.and.pencil")
-                                }
-                                Divider()
-                                Button(role: .destructive) {
-                                    let title = store.agentState.thread?.title?.isEmpty == false
-                                        ? (store.agentState.thread?.title ?? "当前对话")
-                                        : "当前对话"
-                                    pendingDeleteActiveConv = AgentDeleteTarget(conversationId: activeId, title: title)
-                                } label: {
-                                    Label("删除当前对话", systemImage: "trash")
-                                }
+                    let headerTitle = store.agentState.thread?.title?.isEmpty == false ? (store.agentState.thread?.title ?? "AI 助手") : "AI 助手"
+                    if let activeId = store.agentState.activeConversationId, !activeId.isEmpty {
+                        Menu {
+                            Button(role: .destructive) {
+                                let title = store.agentState.thread?.title?.isEmpty == false
+                                    ? (store.agentState.thread?.title ?? "当前对话")
+                                    : "当前对话"
+                                pendingDeleteActiveConv = AgentDeleteTarget(conversationId: activeId, title: title)
                             } label: {
-                                Image(systemName: "ellipsis.circle")
+                                Label("删除当前对话", systemImage: "trash")
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(headerTitle)
+                                    .font(.zhixuSerif(16.5, weight: .bold))
+                                    .foregroundStyle(Color.zhixuInkPrimary)
+                                    .lineLimit(1)
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(Color.zhixuInkMuted)
                             }
                         }
-                        Button {
-                            composerDraft = ""
-                            store.bridge.agentCoordinator.startNewConversation(keepAttachments: false)
-                        } label: {
-                            Image(systemName: "square.and.pencil")
-                        }
+                    } else {
+                        Text(headerTitle)
+                            .font(.zhixuSerif(16.5, weight: .bold))
+                            .foregroundStyle(Color.zhixuInkPrimary)
+                            .lineLimit(1)
                     }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        ZhixuHaptics.selection()
+                        composerDraft = ""
+                        store.bridge.agentCoordinator.startNewConversation(keepAttachments: false)
+                    } label: {
+                        Image(systemName: "square.and.pencil")
+                    }
+                    .accessibilityLabel("新建对话")
                 }
             }
             .confirmationDialog(
