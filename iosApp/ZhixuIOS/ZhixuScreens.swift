@@ -2300,23 +2300,30 @@ struct ZhixuLibraryView: View {
     @State private var renamingRow: LibraryPaperRow? = nil
     @State private var renameDraft = ""
     @State private var shareItem: ZhixuShareItem? = nil
+    @State private var searchBarExpanded: Bool = true
+    @State private var lastScrollY: CGFloat = 0
+    @State private var scrollAccum: CGFloat = 0
+    @State private var lastToggleUptime: TimeInterval = 0
     @FocusState private var searchFocused: Bool
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                ZhixuInlineSearchBar(
-                    text: Binding(
-                        get: { store.libraryState.searchQuery },
-                        set: { store.bridge.libraryController.updateSearchQuery(query: $0) }
-                    ),
-                    placeholder: "搜索论文标题或分类",
-                    isFocused: $searchFocused
-                )
-                .padding(.horizontal, 16)
-                .padding(.top, 6)
-                .padding(.bottom, 6)
-                .background(Color.zhixuPaperBg)
+                if searchBarExpanded || searchFocused || !store.libraryState.searchQuery.isEmpty {
+                    ZhixuInlineSearchBar(
+                        text: Binding(
+                            get: { store.libraryState.searchQuery },
+                            set: { store.bridge.libraryController.updateSearchQuery(query: $0) }
+                        ),
+                        placeholder: "搜索论文标题或分类",
+                        isFocused: $searchFocused
+                    )
+                    .padding(.horizontal, 16)
+                    .padding(.top, 6)
+                    .padding(.bottom, 6)
+                    .background(Color.zhixuPaperBg)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
 
                 ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
@@ -2590,6 +2597,41 @@ struct ZhixuLibraryView: View {
                 .padding(.vertical, 8)
             }
             .background(Color.zhixuPaperBg.ignoresSafeArea())
+            .clipped()
+            .zhixuOnScrollOffsetY { y in
+                let now = ProcessInfo.processInfo.systemUptime
+                if now - lastToggleUptime < 0.28 {
+                    lastScrollY = max(y, 0)
+                    scrollAccum = 0
+                    return
+                }
+                if y <= 12 {
+                    if !searchBarExpanded {
+                        lastToggleUptime = now
+                        withAnimation(.easeInOut(duration: 0.2)) { searchBarExpanded = true }
+                    }
+                    lastScrollY = max(y, 0)
+                    scrollAccum = 0
+                    return
+                }
+                let delta = y - lastScrollY
+                lastScrollY = y
+                guard delta != 0 else { return }
+                if (delta > 0 && scrollAccum > 0) || (delta < 0 && scrollAccum < 0) {
+                    scrollAccum += delta
+                } else {
+                    scrollAccum = delta
+                }
+                if searchBarExpanded && y > 44 && scrollAccum >= 36 && !searchFocused && store.libraryState.searchQuery.isEmpty {
+                    lastToggleUptime = now
+                    scrollAccum = 0
+                    withAnimation(.easeInOut(duration: 0.2)) { searchBarExpanded = false }
+                } else if !searchBarExpanded && scrollAccum <= -24 {
+                    lastToggleUptime = now
+                    scrollAccum = 0
+                    withAnimation(.easeInOut(duration: 0.2)) { searchBarExpanded = true }
+                }
+            }
             .scrollDismissesKeyboard(.interactively)
             .task(id: store.libraryState.notice) {
                 guard let current = store.libraryState.notice, !current.isEmpty else { return }

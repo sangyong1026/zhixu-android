@@ -79,6 +79,19 @@ extension View {
             self
         }
     }
+
+    @ViewBuilder
+    func zhixuOnScrollOffsetY(_ onChange: @escaping (CGFloat) -> Void) -> some View {
+        if #available(iOS 18.0, *) {
+            self.onScrollGeometryChange(for: CGFloat.self) { geo in
+                geo.contentOffset.y + geo.contentInsets.top
+            } action: { _, newValue in
+                onChange(newValue)
+            }
+        } else {
+            self
+        }
+    }
 }
 
 struct ZhixuEditorialCard<Content: View>: View {
