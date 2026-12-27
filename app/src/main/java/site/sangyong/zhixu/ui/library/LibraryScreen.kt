@@ -189,24 +189,196 @@ fun LibraryScreen(
                     )
                 }
 
-                Surface(
-                    shape = CircleShape,
-                    color = ZhixuColors.SheetWhite,
-                    border = BorderStroke(0.6.dp, ZhixuColors.Hairline),
-                    shadowElevation = 0.dp,
-                    modifier = Modifier
-                        .padding(end = 6.dp)
-                        .shadow(2.dp, CircleShape, ambientColor = ZhixuColors.ShadowAmbient, spotColor = ZhixuColors.ShadowSpot)
-                        .clip(CircleShape)
-                        .clickable(onClick = onPickLocalPdf)
+                val hasMenuFilterOrSort = state.onlyOffline ||
+                    state.onlyBookmarked ||
+                    state.sortMode != LibrarySortMode.RECENT_READ
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(end = 6.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    Box {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (hasMenuFilterOrSort) ZhixuColors.RedWash else ZhixuColors.SheetWhite,
+                            border = BorderStroke(
+                                0.6.dp,
+                                if (hasMenuFilterOrSort) ZhixuColors.RedWashBorder else ZhixuColors.Hairline
+                            ),
+                            shadowElevation = 0.dp,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .shadow(2.dp, CircleShape, ambientColor = ZhixuColors.ShadowAmbient, spotColor = ZhixuColors.ShadowSpot)
+                                .clip(CircleShape)
+                                .clickable {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    sortMenuExpanded = true
+                                }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Lucide.ArrowUpDown,
+                                    contentDescription = "筛选与排序",
+                                    tint = if (hasMenuFilterOrSort) ZhixuColors.CinnabarRed else ZhixuColors.InkPrimary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                        }
+
+                        DropdownMenu(
+                            expanded = sortMenuExpanded,
+                            onDismissRequest = { sortMenuExpanded = false },
+                            containerColor = ZhixuColors.SheetWhite
+                        ) {
+                            Text(
+                                text = "筛选",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = ZhixuColors.InkMuted,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        Lucide.FileCheck,
+                                        contentDescription = null,
+                                        tint = if (state.onlyOffline) ZhixuColors.CinnabarRed else ZhixuColors.InkMuted,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                },
+                                text = {
+                                    Text(
+                                        text = "仅看离线",
+                                        fontSize = 13.sp,
+                                        fontWeight = if (state.onlyOffline) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (state.onlyOffline) ZhixuColors.CinnabarRed else ZhixuColors.InkPrimary
+                                    )
+                                },
+                                trailingIcon = if (state.onlyOffline) {
+                                    {
+                                        Icon(
+                                            Lucide.Check,
+                                            contentDescription = null,
+                                            tint = ZhixuColors.CinnabarRed,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                } else null,
+                                onClick = {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    viewModel.toggleOnlyOffline()
+                                }
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        Lucide.BookmarkCheck,
+                                        contentDescription = null,
+                                        tint = if (state.onlyBookmarked) ZhixuColors.CinnabarRed else ZhixuColors.InkMuted,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                },
+                                text = {
+                                    Text(
+                                        text = "仅看收藏",
+                                        fontSize = 13.sp,
+                                        fontWeight = if (state.onlyBookmarked) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (state.onlyBookmarked) ZhixuColors.CinnabarRed else ZhixuColors.InkPrimary
+                                    )
+                                },
+                                trailingIcon = if (state.onlyBookmarked) {
+                                    {
+                                        Icon(
+                                            Lucide.Check,
+                                            contentDescription = null,
+                                            tint = ZhixuColors.CinnabarRed,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                } else null,
+                                onClick = {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    viewModel.toggleOnlyBookmarked()
+                                }
+                            )
+                            ZhixuHairline(modifier = Modifier.padding(vertical = 4.dp))
+                            Text(
+                                text = "排序",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = ZhixuColors.InkMuted,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                            )
+                            LibrarySortMode.entries.forEach { mode ->
+                                val isSelected = state.sortMode == mode
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = mode.label,
+                                            fontSize = 13.sp,
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (isSelected) ZhixuColors.CinnabarRed else ZhixuColors.InkPrimary
+                                        )
+                                    },
+                                    trailingIcon = if (isSelected) {
+                                        {
+                                            Icon(
+                                                Lucide.Check,
+                                                contentDescription = null,
+                                                tint = ZhixuColors.CinnabarRed,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    } else null,
+                                    onClick = {
+                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                        viewModel.setSortMode(mode)
+                                        sortMenuExpanded = false
+                                    }
+                                )
+                            }
+                            if (hasMenuFilterOrSort) {
+                                ZhixuHairline(modifier = Modifier.padding(vertical = 4.dp))
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "重置筛选与排序",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = ZhixuColors.CinnabarRed
+                                        )
+                                    },
+                                    onClick = {
+                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                        if (state.onlyOffline) viewModel.toggleOnlyOffline()
+                                        if (state.onlyBookmarked) viewModel.toggleOnlyBookmarked()
+                                        viewModel.setSortMode(LibrarySortMode.RECENT_READ)
+                                        sortMenuExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        shape = CircleShape,
+                        color = ZhixuColors.SheetWhite,
+                        border = BorderStroke(0.6.dp, ZhixuColors.Hairline),
+                        shadowElevation = 0.dp,
+                        modifier = Modifier
+                            .shadow(2.dp, CircleShape, ambientColor = ZhixuColors.ShadowAmbient, spotColor = ZhixuColors.ShadowSpot)
+                            .clip(CircleShape)
+                            .clickable(onClick = onPickLocalPdf)
                     ) {
-                        Icon(Lucide.Plus, contentDescription = null, modifier = Modifier.size(14.dp), tint = ZhixuColors.InkPrimary)
-                        Text("导入 PDF", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ZhixuColors.InkPrimary)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(Lucide.Plus, contentDescription = null, modifier = Modifier.size(14.dp), tint = ZhixuColors.InkPrimary)
+                            Text("导入 PDF", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ZhixuColors.InkPrimary)
+                        }
                     }
                 }
             }
@@ -322,137 +494,79 @@ fun LibraryScreen(
                 }
             }
 
-            // Quick filter & sort bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(end = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = if (state.onlyOffline) ZhixuColors.RedWash else ZhixuColors.SheetWhite,
-                    border = BorderStroke(
-                        0.6.dp,
-                        if (state.onlyOffline) ZhixuColors.RedWashBorder else ZhixuColors.Hairline
-                    ),
+            // Active filter/sort chips (0dp height in default state)
+            if (state.onlyOffline || state.onlyBookmarked || state.sortMode != LibrarySortMode.RECENT_READ) {
+                Row(
                     modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable {
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            viewModel.toggleOnlyOffline()
-                        }
+                        .fillMaxWidth()
+                        .padding(end = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            Lucide.FileCheck,
-                            contentDescription = null,
-                            tint = if (state.onlyOffline) ZhixuColors.CinnabarRed else ZhixuColors.InkMuted,
-                            modifier = Modifier.size(12.dp)
-                        )
-                        Text(
-                            text = "仅离线",
-                            fontSize = 11.5.sp,
-                            fontWeight = if (state.onlyOffline) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (state.onlyOffline) ZhixuColors.CinnabarRed else ZhixuColors.InkPrimary
-                        )
-                    }
-                }
-
-                Surface(
-                    shape = CircleShape,
-                    color = if (state.onlyBookmarked) ZhixuColors.RedWash else ZhixuColors.SheetWhite,
-                    border = BorderStroke(
-                        0.6.dp,
-                        if (state.onlyBookmarked) ZhixuColors.RedWashBorder else ZhixuColors.Hairline
-                    ),
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable {
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            viewModel.toggleOnlyBookmarked()
-                        }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            Lucide.BookmarkCheck,
-                            contentDescription = null,
-                            tint = if (state.onlyBookmarked) ZhixuColors.CinnabarRed else ZhixuColors.InkMuted,
-                            modifier = Modifier.size(12.dp)
-                        )
-                        Text(
-                            text = "仅收藏",
-                            fontSize = 11.5.sp,
-                            fontWeight = if (state.onlyBookmarked) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (state.onlyBookmarked) ZhixuColors.CinnabarRed else ZhixuColors.InkPrimary
-                        )
-                    }
-                }
-
-                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                    Surface(
-                        shape = CircleShape,
-                        color = ZhixuColors.SheetWhite,
-                        border = BorderStroke(0.6.dp, ZhixuColors.Hairline),
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable { sortMenuExpanded = true }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(Lucide.ArrowUpDown, contentDescription = null, tint = ZhixuColors.InkMuted, modifier = Modifier.size(12.dp))
-                            Text(
-                                text = state.sortMode.label,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = ZhixuColors.InkPrimary
-                            )
-                        }
-                    }
-                    DropdownMenu(
-                        expanded = sortMenuExpanded,
-                        onDismissRequest = { sortMenuExpanded = false },
-                        containerColor = ZhixuColors.SheetWhite
-                    ) {
-                        LibrarySortMode.entries.forEach { mode ->
-                            val isSelected = state.sortMode == mode
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = mode.label,
-                                        fontSize = 13.sp,
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (isSelected) ZhixuColors.CinnabarRed else ZhixuColors.InkPrimary
-                                    )
-                                },
-                                trailingIcon = if (isSelected) {
-                                    {
-                                        Icon(
-                                            Lucide.Check,
-                                            contentDescription = null,
-                                            tint = ZhixuColors.CinnabarRed,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                    }
-                                } else null,
-                                onClick = {
+                    if (state.onlyOffline) {
+                        Surface(
+                            shape = CircleShape,
+                            color = ZhixuColors.RedWash,
+                            border = BorderStroke(0.6.dp, ZhixuColors.RedWashBorder),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable {
                                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                    viewModel.setSortMode(mode)
-                                    sortMenuExpanded = false
+                                    viewModel.toggleOnlyOffline()
                                 }
-                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text("仅离线", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = ZhixuColors.CinnabarRed)
+                                Icon(Lucide.X, contentDescription = "移除仅离线筛选", tint = ZhixuColors.CinnabarRed, modifier = Modifier.size(11.dp))
+                            }
+                        }
+                    }
+                    if (state.onlyBookmarked) {
+                        Surface(
+                            shape = CircleShape,
+                            color = ZhixuColors.RedWash,
+                            border = BorderStroke(0.6.dp, ZhixuColors.RedWashBorder),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    viewModel.toggleOnlyBookmarked()
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text("仅收藏", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = ZhixuColors.CinnabarRed)
+                                Icon(Lucide.X, contentDescription = "移除仅收藏筛选", tint = ZhixuColors.CinnabarRed, modifier = Modifier.size(11.dp))
+                            }
+                        }
+                    }
+                    if (state.sortMode != LibrarySortMode.RECENT_READ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = ZhixuColors.SheetWhite,
+                            border = BorderStroke(0.6.dp, ZhixuColors.Hairline),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    viewModel.setSortMode(LibrarySortMode.RECENT_READ)
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text("排序：${state.sortMode.label}", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = ZhixuColors.InkPrimary)
+                                Icon(Lucide.X, contentDescription = "恢复默认排序", tint = ZhixuColors.InkMuted, modifier = Modifier.size(11.dp))
+                            }
                         }
                     }
                 }

@@ -2281,72 +2281,82 @@ struct ZhixuLibraryView: View {
                         .padding(.vertical, 4)
                     }
 
-                    // Quick filter & sort bar
+                    // Active filter/sort chips (shown ONLY when non-default; 0pt height otherwise)
                     let hasActiveFilter = !store.libraryState.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
                         store.libraryState.selectedCategoryId != nil ||
                         store.libraryState.onlyOffline ||
                         store.libraryState.onlyBookmarked
-                    HStack(spacing: 8) {
-                        Button {
-                            ZhixuHaptics.selection()
-                            store.bridge.libraryController.toggleOnlyOffline()
-                        } label: {
-                            Label("仅离线", systemImage: "doc.badge.checkmark")
-                                .font(.system(size: 12, weight: store.libraryState.onlyOffline ? .semibold : .medium))
-                                .foregroundStyle(store.libraryState.onlyOffline ? Color.zhixuCinnabar : Color.zhixuInkPrimary)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5.5)
-                                .background(store.libraryState.onlyOffline ? Color.zhixuRedWash : Color.zhixuSheetWhite, in: Capsule())
-                                .overlay(Capsule().stroke(store.libraryState.onlyOffline ? Color.zhixuRedWashBorder : Color.zhixuHairline, lineWidth: 0.7))
-                        }
-                        .buttonStyle(.plain)
-
-                        Button {
-                            ZhixuHaptics.selection()
-                            store.bridge.libraryController.toggleOnlyBookmarked()
-                        } label: {
-                            Label("仅收藏", systemImage: "bookmark.fill")
-                                .font(.system(size: 12, weight: store.libraryState.onlyBookmarked ? .semibold : .medium))
-                                .foregroundStyle(store.libraryState.onlyBookmarked ? Color.zhixuCinnabar : Color.zhixuInkPrimary)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5.5)
-                                .background(store.libraryState.onlyBookmarked ? Color.zhixuRedWash : Color.zhixuSheetWhite, in: Capsule())
-                                .overlay(Capsule().stroke(store.libraryState.onlyBookmarked ? Color.zhixuRedWashBorder : Color.zhixuHairline, lineWidth: 0.7))
-                        }
-                        .buttonStyle(.plain)
-
-                        if hasActiveFilter {
-                            Text("\(store.libraryState.filteredPapers.count)/\(store.libraryState.allPapers.count)")
-                                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                                .foregroundStyle(Color.zhixuInkMuted)
-                        }
-
-                        Spacer()
-
-                        Menu {
-                            ForEach([LibrarySortMode.recentRead, .newest, .title, .mostNotes], id: \.self) { mode in
-                                Button {
-                                    ZhixuHaptics.selection()
-                                    store.bridge.libraryController.setSortMode(mode: mode)
-                                } label: {
-                                    if store.libraryState.sortMode == mode {
-                                        Label(mode.label, systemImage: "checkmark")
-                                    } else {
-                                        Text(mode.label)
+                    let hasMenuFilterOrSort = store.libraryState.onlyOffline ||
+                        store.libraryState.onlyBookmarked ||
+                        store.libraryState.sortMode != .recentRead
+                    if hasMenuFilterOrSort {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                if store.libraryState.onlyOffline {
+                                    Button {
+                                        ZhixuHaptics.selection()
+                                        store.bridge.libraryController.toggleOnlyOffline()
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Text("仅离线")
+                                            Image(systemName: "xmark")
+                                                .font(.system(size: 9.5, weight: .bold))
+                                        }
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundStyle(Color.zhixuCinnabar)
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 4.5)
+                                        .background(Color.zhixuRedWash, in: Capsule())
+                                        .overlay(Capsule().stroke(Color.zhixuRedWashBorder, lineWidth: 0.6))
                                     }
+                                    .buttonStyle(.plain)
                                 }
+                                if store.libraryState.onlyBookmarked {
+                                    Button {
+                                        ZhixuHaptics.selection()
+                                        store.bridge.libraryController.toggleOnlyBookmarked()
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Text("仅收藏")
+                                            Image(systemName: "xmark")
+                                                .font(.system(size: 9.5, weight: .bold))
+                                        }
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundStyle(Color.zhixuCinnabar)
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 4.5)
+                                        .background(Color.zhixuRedWash, in: Capsule())
+                                        .overlay(Capsule().stroke(Color.zhixuRedWashBorder, lineWidth: 0.6))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                if store.libraryState.sortMode != .recentRead {
+                                    Button {
+                                        ZhixuHaptics.selection()
+                                        store.bridge.libraryController.setSortMode(mode: .recentRead)
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Text("排序：\(store.libraryState.sortMode.label)")
+                                            Image(systemName: "xmark")
+                                                .font(.system(size: 9.5, weight: .bold))
+                                        }
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundStyle(Color.zhixuInkPrimary)
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 4.5)
+                                        .background(Color.zhixuSheetWhite, in: Capsule())
+                                        .overlay(Capsule().stroke(Color.zhixuHairline, lineWidth: 0.6))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                Text("\(store.libraryState.filteredPapers.count)/\(store.libraryState.allPapers.count)")
+                                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                    .foregroundStyle(Color.zhixuInkMuted)
+                                    .padding(.leading, 2)
                             }
-                        } label: {
-                            Label(store.libraryState.sortMode.label, systemImage: "arrow.up.arrow.down")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(Color.zhixuInkPrimary)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5.5)
-                                .background(Color.zhixuSheetWhite, in: Capsule())
-                                .overlay(Capsule().stroke(Color.zhixuHairline, lineWidth: 0.7))
+                            .padding(.horizontal, 16)
                         }
                     }
-                    .padding(.horizontal, 16)
 
                     if let notice = store.libraryState.notice, !notice.isEmpty {
                         HStack {
@@ -2555,7 +2565,66 @@ struct ZhixuLibraryView: View {
                         .font(.zhixuSerif(17, weight: .bold))
                         .foregroundStyle(Color.zhixuInkPrimary)
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    let hasMenuFilterOrSort = store.libraryState.onlyOffline ||
+                        store.libraryState.onlyBookmarked ||
+                        store.libraryState.sortMode != .recentRead
+                    Menu {
+                        Section("筛选") {
+                            Button {
+                                ZhixuHaptics.selection()
+                                store.bridge.libraryController.toggleOnlyOffline()
+                            } label: {
+                                if store.libraryState.onlyOffline {
+                                    Label("仅离线", systemImage: "checkmark")
+                                } else {
+                                    Label("仅离线", systemImage: "doc.badge.checkmark")
+                                }
+                            }
+                            Button {
+                                ZhixuHaptics.selection()
+                                store.bridge.libraryController.toggleOnlyBookmarked()
+                            } label: {
+                                if store.libraryState.onlyBookmarked {
+                                    Label("仅收藏", systemImage: "checkmark")
+                                } else {
+                                    Label("仅收藏", systemImage: "bookmark")
+                                }
+                            }
+                        }
+                        Section("排序") {
+                            ForEach([LibrarySortMode.recentRead, .newest, .title, .mostNotes], id: \.self) { mode in
+                                Button {
+                                    ZhixuHaptics.selection()
+                                    store.bridge.libraryController.setSortMode(mode: mode)
+                                } label: {
+                                    if store.libraryState.sortMode == mode {
+                                        Label(mode.label, systemImage: "checkmark")
+                                    } else {
+                                        Text(mode.label)
+                                    }
+                                }
+                            }
+                        }
+                        if hasMenuFilterOrSort {
+                            Divider()
+                            Button("重置筛选与排序", role: .destructive) {
+                                ZhixuHaptics.selection()
+                                if store.libraryState.onlyOffline {
+                                    store.bridge.libraryController.toggleOnlyOffline()
+                                }
+                                if store.libraryState.onlyBookmarked {
+                                    store.bridge.libraryController.toggleOnlyBookmarked()
+                                }
+                                store.bridge.libraryController.setSortMode(mode: .recentRead)
+                            }
+                        }
+                    } label: {
+                        Image(systemName: hasMenuFilterOrSort ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                            .foregroundStyle(hasMenuFilterOrSort ? Color.zhixuCinnabar : Color.zhixuInkPrimary)
+                    }
+                    .accessibilityLabel("筛选与排序")
+
                     Button {
                         newCategoryName = ""
                         showNewCategoryAlert = true
