@@ -1,6 +1,11 @@
 package site.sangyong.zhixu.ui.library
 
 import android.view.HapticFeedbackConstants
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -50,19 +55,27 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.sign
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -102,6 +115,8 @@ fun LibraryScreen(
     viewModel: LibraryViewModel,
     baseUrl: String,
     scrollToTopNonce: Int = 0,
+    bottomContentPadding: Dp = 0.dp,
+    onExpandBottomBar: () -> Unit = {},
     onOpenPaper: (PaperDto) -> Unit,
     onPickLocalPdf: () -> Unit
 ) {
@@ -111,6 +126,38 @@ fun LibraryScreen(
     val focusManager = LocalFocusManager.current
     val view = LocalView.current
     var sortMenuExpanded by remember { mutableStateOf(false) }
+    var searchBarExpanded by remember { mutableStateOf(true) }
+    val density = LocalDensity.current
+    val collapseThresholdPx = with(density) { 48.dp.toPx() }
+    val expandThresholdPx = with(density) { 24.dp.toPx() }
+    val searchCollapseConnection = remember(collapseThresholdPx, expandThresholdPx) {
+        var accum = 0f
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                val dy = -available.y
+                if (dy == 0f) return Offset.Zero
+                accum = if (sign(dy) == sign(accum)) accum + dy else dy
+                if (searchBarExpanded && accum >= collapseThresholdPx) {
+                    searchBarExpanded = false
+                    accum = 0f
+                } else if (!searchBarExpanded && accum <= -expandThresholdPx) {
+                    searchBarExpanded = true
+                    accum = 0f
+                }
+                return Offset.Zero
+            }
+        }
+    }
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset <= 12
+        }.collect { atTop ->
+            if (atTop) {
+                searchBarExpanded = true
+                onExpandBottomBar()
+            }
+        }
+    }
     val filtered = remember(
         state.allPapers,
         state.selectedCategoryId,
@@ -383,7 +430,12 @@ fun LibraryScreen(
                 }
             }
 
-            // Floating Pure-White Rounded-xl Search Field
+            // Floating Pure-White Rounded-xl Search Field (iOS-style collapse on scroll)
+            androidx.compose.animation.AnimatedVisibility(
+                visible = searchBarExpanded || state.searchQuery.isNotBlank(),
+                enter = expandVertically(tween(200)) + fadeIn(tween(160)),
+                exit = shrinkVertically(tween(180)) + fadeOut(tween(140))
+            ) {
             val searchShape = RoundedCornerShape(14.dp)
             Surface(
                 shape = searchShape,
@@ -437,6 +489,7 @@ fun LibraryScreen(
                         }
                     }
                 }
+            }
             }
 
             LazyRow(
@@ -576,7 +629,9 @@ fun LibraryScreen(
         PullToRefreshBox(
             isRefreshing = state.isRefreshing,
             onRefresh = { viewModel.refresh(initial = false) },
-            modifier = Modifier.weight(1f)
+            modifier = Modifier
+                .weight(1f)
+                .nestedScroll(searchCollapseConnection)
         ) {
             if (state.isLoading) {
                 ZhixuLibrarySkeleton(modifier = Modifier.fillMaxSize())
@@ -584,7 +639,7 @@ fun LibraryScreen(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
+                    contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + bottomContentPadding),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     if (state.notice != null) {

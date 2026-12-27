@@ -44,6 +44,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,6 +54,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -96,6 +98,8 @@ fun HomeScreen(
     runningAgentTask: RunningAgentBanner? = null,
     hasUpdateAvailable: Boolean = false,
     scrollToTopNonce: Int = 0,
+    bottomContentPadding: Dp = 0.dp,
+    onExpandBottomBar: () -> Unit = {},
     onOpenRunningAgent: (taskId: String) -> Unit = {},
     onDismissAgentBanner: () -> Unit = {},
     onOpenSpeaker: (sid: String) -> Unit,
@@ -113,6 +117,13 @@ fun HomeScreen(
     LaunchedEffect(scrollToTopNonce) {
         if (scrollToTopNonce > 0) {
             listState.animateScrollToItem(0)
+        }
+    }
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset <= 12
+        }.collect { atTop ->
+            if (atTop) onExpandBottomBar()
         }
     }
 
@@ -222,7 +233,7 @@ fun HomeScreen(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
+                    contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + bottomContentPadding),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     if (state.error != null) {

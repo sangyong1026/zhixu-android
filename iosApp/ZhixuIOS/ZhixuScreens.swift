@@ -938,6 +938,8 @@ struct ZhixuPresentationsView: View {
     @State private var attachmentBannerMessage: String? = nil
     @State private var kindFilter: String = "all" // "all" | "published" | "draft"
     @State private var searchQuery: String = ""
+    @State private var showSearchBar: Bool = false
+    @FocusState private var searchFocused: Bool
 
     private var hasDrafts: Bool { store.presentationsState.items.contains { $0.kind == "draft" } }
     private var hasPublished: Bool { store.presentationsState.items.contains { $0.kind == "published" } }
@@ -971,7 +973,26 @@ struct ZhixuPresentationsView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
+            VStack(spacing: 0) {
+                if showSearchBar {
+                    ZhixuInlineSearchBar(
+                        text: $searchQuery,
+                        placeholder: "搜索标题、主题或状态",
+                        isFocused: $searchFocused,
+                        onCancel: {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                showSearchBar = false
+                            }
+                        }
+                    )
+                    .padding(.horizontal, 16)
+                    .padding(.top, 6)
+                    .padding(.bottom, 6)
+                    .background(Color.zhixuPaperBg)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
+
+                ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     if let currentImport = importState {
                         importStatusCard(currentImport)
@@ -1098,11 +1119,6 @@ struct ZhixuPresentationsView: View {
             }
             .background(Color.zhixuPaperBg.ignoresSafeArea())
             .scrollDismissesKeyboard(.interactively)
-            .searchable(
-                text: $searchQuery,
-                placement: .navigationBarDrawer(displayMode: .automatic),
-                prompt: "搜索标题、主题或状态"
-            )
             .task(id: noticeBanner) {
                 guard let current = noticeBanner, !current.isEmpty else { return }
                 try? await Task.sleep(nanoseconds: 3_200_000_000)
@@ -1122,6 +1138,25 @@ struct ZhixuPresentationsView: View {
                         .foregroundStyle(Color.zhixuInkPrimary)
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        ZhixuHaptics.selection()
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            showSearchBar.toggle()
+                        }
+                        if showSearchBar {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                                searchFocused = true
+                            }
+                        } else {
+                            searchFocused = false
+                            searchQuery = ""
+                        }
+                    } label: {
+                        Image(systemName: showSearchBar ? "magnifyingglass.circle.fill" : "magnifyingglass")
+                            .foregroundStyle(showSearchBar ? Color.zhixuCinnabar : Color.zhixuInkPrimary)
+                    }
+                    .accessibilityLabel("搜索演示文稿")
+
                     if store.presentationsState.canImportPresentation {
                         Button {
                             showPresentationImporter = true
@@ -1164,6 +1199,8 @@ struct ZhixuPresentationsView: View {
             .sheet(item: $directPdfTarget) { pdf in
                 ZhixuLocalPdfSheetView(title: pdf.title, localPath: pdf.path)
             }
+            }
+            .background(Color.zhixuPaperBg.ignoresSafeArea())
         }
     }
 
@@ -2263,10 +2300,25 @@ struct ZhixuLibraryView: View {
     @State private var renamingRow: LibraryPaperRow? = nil
     @State private var renameDraft = ""
     @State private var shareItem: ZhixuShareItem? = nil
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
         NavigationStack {
-            ScrollView {
+            VStack(spacing: 0) {
+                ZhixuInlineSearchBar(
+                    text: Binding(
+                        get: { store.libraryState.searchQuery },
+                        set: { store.bridge.libraryController.updateSearchQuery(query: $0) }
+                    ),
+                    placeholder: "搜索论文标题或分类",
+                    isFocused: $searchFocused
+                )
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+                .padding(.bottom, 6)
+                .background(Color.zhixuPaperBg)
+
+                ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     // Horizontal Liquid Glass Category Chips
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -2550,14 +2602,6 @@ struct ZhixuLibraryView: View {
                 store.bridge.libraryController.refresh(initial: false)
                 try? await Task.sleep(nanoseconds: 450_000_000)
             }
-            .searchable(
-                text: Binding(
-                    get: { store.libraryState.searchQuery },
-                    set: { store.bridge.libraryController.updateSearchQuery(query: $0) }
-                ),
-                placement: .navigationBarDrawer(displayMode: .automatic),
-                prompt: "搜索论文标题或分类"
-            )
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .principal) {
@@ -2663,6 +2707,8 @@ struct ZhixuLibraryView: View {
             .sheet(item: $shareItem) { item in
                 ZhixuActivityShareSheet(items: item.items)
             }
+            }
+            .background(Color.zhixuPaperBg.ignoresSafeArea())
         }
     }
 

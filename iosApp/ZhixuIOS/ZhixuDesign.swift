@@ -195,6 +195,62 @@ struct ZhixuCardButtonStyle: ButtonStyle {
     }
 }
 
+struct ZhixuInlineSearchBar: View {
+    @Binding var text: String
+    let placeholder: String
+    var isFocused: FocusState<Bool>.Binding
+    var onCancel: (() -> Void)? = nil
+
+    var body: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(Color.zhixuInkMuted)
+                TextField(placeholder, text: $text)
+                    .font(.system(size: 14.5))
+                    .foregroundStyle(Color.zhixuInkPrimary)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.search)
+                    .focused(isFocused)
+                if !text.isEmpty {
+                    Button {
+                        text = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 15))
+                            .foregroundStyle(Color.zhixuInkSubtle)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("清除搜索")
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 38)
+            .background(Color.zhixuSheetWhite, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(Color.zhixuHairline, lineWidth: 0.7)
+            )
+            .shadow(color: Color.black.opacity(0.03), radius: 3, x: 0, y: 1)
+
+            if isFocused.wrappedValue || onCancel != nil {
+                Button("取消") {
+                    text = ""
+                    isFocused.wrappedValue = false
+                    onCancel?()
+                }
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(Color.zhixuCinnabar)
+                .buttonStyle(.plain)
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+        }
+        .animation(.easeInOut(duration: 0.18), value: isFocused.wrappedValue)
+    }
+}
+
 private struct ZhixuSkeletonRect: View {
     let width: CGFloat?
     let height: CGFloat

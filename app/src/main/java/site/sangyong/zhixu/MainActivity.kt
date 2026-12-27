@@ -16,6 +16,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -25,7 +26,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -57,11 +60,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.ui.draw.clip
 import android.view.HapticFeedbackConstants
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import kotlin.math.sign
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -549,149 +558,61 @@ private fun ZhixuRootApp(
         }
     }
 
-    var stableBottomBarPad by remember { mutableStateOf(0.dp) }
+    var bottomBarVisible by remember { mutableStateOf(true) }
+    var measuredBottomBarHeightDp by remember { mutableStateOf(68.dp) }
+    val density = LocalDensity.current
+    val collapseThresholdPx = with(density) { 48.dp.toPx() }
+    val expandThresholdPx = with(density) { 28.dp.toPx() }
+    val bottomBarScrollConnection = remember(collapseThresholdPx, expandThresholdPx) {
+        var accum = 0f
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                val dy = -available.y
+                if (dy == 0f) return Offset.Zero
+                accum = if (sign(dy) == sign(accum)) accum + dy else dy
+                if (bottomBarVisible && accum >= collapseThresholdPx) {
+                    bottomBarVisible = false
+                    accum = 0f
+                } else if (!bottomBarVisible && accum <= -expandThresholdPx) {
+                    bottomBarVisible = true
+                    accum = 0f
+                }
+                return Offset.Zero
+            }
+        }
+    }
+
+    LaunchedEffect(currentRoute, homeScrollTopNonce, libraryScrollTopNonce, presentationsScrollTopNonce) {
+        bottomBarVisible = true
+    }
 
     Scaffold(
         containerColor = ZhixuColors.PaperBg,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        bottomBar = {
-            if (showBottomBar) {
-                val navBarBottom = with(LocalDensity.current) {
-                    WindowInsets.navigationBars.getBottom(this).toDp()
-                }
-                val topPad = if (navBarBottom in 1.dp..32.dp) {
-                    (navBarBottom - 10.dp).coerceIn(10.dp, 16.dp)
-                } else {
-                    10.dp
-                }
-                val bottomPad = if (navBarBottom in 1.dp..32.dp) {
-                    navBarBottom.coerceAtLeast(12.dp)
-                } else {
-                    10.dp + navBarBottom
-                }
-
-                Surface(
-                    color = ZhixuColors.PaperBg.copy(alpha = 0.97f),
-                    shadowElevation = 0.dp
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        ZhixuHairline()
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 8.dp, end = 8.dp, top = topPad, bottom = bottomPad),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            val items = remember {
-                                listOf(
-                                    Triple(Routes.HOME, "首页", Lucide.House),
-                                    Triple(Routes.LIBRARY, "资料库", Lucide.BookOpen),
-                                    Triple(Routes.PRESENTATIONS, "演示", Lucide.Presentation),
-                                    Triple(Routes.ASSISTANT, "助手", Lucide.Sparkles)
-                                )
-                            }
-                            val bannerStatus = runningAgentBanner?.status
-                            items.forEach { (route, label, icon) ->
-                                val selected = currentRoute == route
-                                val showLiveDot = route == Routes.ASSISTANT &&
-                                    bannerStatus != null &&
-                                    currentRoute != Routes.ASSISTANT
-                                val dotColor = when (bannerStatus) {
-                                    AgentBannerStatus.COMPLETED -> ZhixuColors.LiveGreen
-                                    AgentBannerStatus.FAILED -> ZhixuColors.PausedAmber
-                                    AgentBannerStatus.CANCELLED -> ZhixuColors.InkSubtle
-                                    AgentBannerStatus.RUNNING, null -> ZhixuColors.CinnabarRed
-                                }
-                                val tint by animateColorAsState(
-                                    targetValue = if (selected) ZhixuColors.CinnabarRed else ZhixuColors.InkMuted,
-                                    animationSpec = tween(durationMillis = 180),
-                                    label = "tabTint"
-                                )
-                                val pillColor by animateColorAsState(
-                                    targetValue = if (selected) ZhixuColors.RedWash else Color.Transparent,
-                                    animationSpec = tween(durationMillis = 180),
-                                    label = "tabPill"
-                                )
-                                val iconScale by animateFloatAsState(
-                                    targetValue = if (selected) 1.08f else 1f,
-                                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                                    label = "tabScale"
-                                )
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null,
-                                            onClick = { navigateToBottomTab(route) }
-                                        ),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .width(44.dp)
-                                            .height(26.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(pillColor),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Box(contentAlignment = Alignment.TopEnd) {
-                                            Icon(
-                                                imageVector = icon,
-                                                contentDescription = label,
-                                                tint = tint,
-                                                modifier = Modifier
-                                                    .size(20.dp)
-                                                    .graphicsLayer {
-                                                        scaleX = iconScale
-                                                        scaleY = iconScale
-                                                    }
-                                            )
-                                            if (showLiveDot) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .offset(x = 4.dp, y = (-2).dp)
-                                                        .size(5.5.dp)
-                                                        .clip(CircleShape)
-                                                        .background(dotColor)
-                                                )
-                                            }
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.height(3.dp))
-                                    Text(
-                                        text = label,
-                                        fontSize = 11.sp,
-                                        lineHeight = 14.sp,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        color = tint
-                                    )
-                                }
-                            }
-                        }
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.padding(
+                    bottom = if (showBottomBar && (bottomBarVisible || currentRoute == Routes.ASSISTANT)) {
+                        measuredBottomBarHeightDp
+                    } else {
+                        0.dp
                     }
-                }
-            }
+                )
+            )
         }
-    ) { innerPadding ->
-        if (showBottomBar) {
-            val currentBottom = innerPadding.calculateBottomPadding()
-            if (currentBottom > 0.dp) {
-                stableBottomBarPad = currentBottom
-            }
-        }
-
+    ) { _ ->
         @Composable
-        fun TabPageContainer(content: @Composable () -> Unit) {
-            val bottomPad = PaddingValues(bottom = stableBottomBarPad)
+        fun TabPageContainer(
+            reserveBottomBarSpace: Boolean = false,
+            content: @Composable () -> Unit
+        ) {
+            val bottomPad = if (reserveBottomBarSpace) PaddingValues(bottom = measuredBottomBarHeightDp) else PaddingValues(0.dp)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
-                    .padding(bottomPad)
-                    .consumeWindowInsets(bottomPad)
+                    .then(if (reserveBottomBarSpace) Modifier.padding(bottomPad).consumeWindowInsets(bottomPad) else Modifier.nestedScroll(bottomBarScrollConnection))
             ) {
                 content()
             }
@@ -701,6 +622,7 @@ private fun ZhixuRootApp(
             setOf(Routes.HOME, Routes.LIBRARY, Routes.PRESENTATIONS, Routes.ASSISTANT)
         }
 
+        Box(modifier = Modifier.fillMaxSize()) {
         NavHost(
             navController = navController,
             startDestination = if (hasCachedSession) Routes.HOME else Routes.LOGIN,
@@ -776,6 +698,8 @@ private fun ZhixuRootApp(
                         runningAgentTask = runningAgentBanner,
                         hasUpdateAvailable = availableUpdate != null,
                         scrollToTopNonce = homeScrollTopNonce,
+                        bottomContentPadding = measuredBottomBarHeightDp,
+                        onExpandBottomBar = { bottomBarVisible = true },
                         onOpenRunningAgent = { taskId ->
                             agentCoordinator.openBannerTask(taskId)
                             navigateToBottomTab(Routes.ASSISTANT)
@@ -797,6 +721,8 @@ private fun ZhixuRootApp(
                         viewModel = vm,
                         baseUrl = serverOrigin,
                         scrollToTopNonce = libraryScrollTopNonce,
+                        bottomContentPadding = measuredBottomBarHeightDp,
+                        onExpandBottomBar = { bottomBarVisible = true },
                         onOpenPaper = navigateToPaper,
                         onPickLocalPdf = { openDocPicker.launch(arrayOf("application/pdf")) }
                     )
@@ -811,6 +737,8 @@ private fun ZhixuRootApp(
                         baseUrl = serverOrigin,
                         previewMode = appSettings.deckPreviewMode,
                         scrollToTopNonce = presentationsScrollTopNonce,
+                        bottomContentPadding = measuredBottomBarHeightDp,
+                        onExpandBottomBar = { bottomBarVisible = true },
                         onOpenSpeaker = { sid -> navController.navigate(Routes.speaker(sid)) },
                         onOpenInstantPreview = { title, url, kind, targetId, pdfExportable ->
                             navController.navigate(
@@ -840,7 +768,7 @@ private fun ZhixuRootApp(
             }
 
             composable(Routes.ASSISTANT) {
-                TabPageContainer {
+                TabPageContainer(reserveBottomBarSpace = true) {
                     AgentScreen(
                         coordinator = agentCoordinator,
                         repo = repo,
@@ -1032,6 +960,137 @@ private fun ZhixuRootApp(
                     onBack = { navController.popBackStack() }
                 )
             }
+        }
+
+        AnimatedVisibility(
+            visible = showBottomBar && (bottomBarVisible || currentRoute == Routes.ASSISTANT),
+            enter = slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(180)),
+            exit = slideOutVertically(tween(200, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(150)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .onSizeChanged { size ->
+                    val h = with(density) { size.height.toDp() }
+                    if (h > 0.dp) measuredBottomBarHeightDp = h
+                }
+        ) {
+            val navBarBottom = with(density) {
+                WindowInsets.navigationBars.getBottom(this).toDp()
+            }
+            val topPad = if (navBarBottom in 1.dp..32.dp) {
+                (navBarBottom - 10.dp).coerceIn(10.dp, 16.dp)
+            } else {
+                10.dp
+            }
+            val bottomPad = if (navBarBottom in 1.dp..32.dp) {
+                navBarBottom.coerceAtLeast(12.dp)
+            } else {
+                10.dp + navBarBottom
+            }
+
+            Surface(
+                color = ZhixuColors.PaperBg.copy(alpha = 0.96f),
+                shadowElevation = 0.dp
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    ZhixuHairline()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 8.dp, end = 8.dp, top = topPad, bottom = bottomPad),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val items = remember {
+                            listOf(
+                                Triple(Routes.HOME, "首页", Lucide.House),
+                                Triple(Routes.LIBRARY, "资料库", Lucide.BookOpen),
+                                Triple(Routes.PRESENTATIONS, "演示", Lucide.Presentation),
+                                Triple(Routes.ASSISTANT, "助手", Lucide.Sparkles)
+                            )
+                        }
+                        val bannerStatus = runningAgentBanner?.status
+                        items.forEach { (route, label, icon) ->
+                            val selected = currentRoute == route
+                            val showLiveDot = route == Routes.ASSISTANT &&
+                                bannerStatus != null &&
+                                currentRoute != Routes.ASSISTANT
+                            val dotColor = when (bannerStatus) {
+                                AgentBannerStatus.COMPLETED -> ZhixuColors.LiveGreen
+                                AgentBannerStatus.FAILED -> ZhixuColors.PausedAmber
+                                AgentBannerStatus.CANCELLED -> ZhixuColors.InkSubtle
+                                AgentBannerStatus.RUNNING, null -> ZhixuColors.CinnabarRed
+                            }
+                            val tint by animateColorAsState(
+                                targetValue = if (selected) ZhixuColors.CinnabarRed else ZhixuColors.InkMuted,
+                                animationSpec = tween(durationMillis = 180),
+                                label = "tabTint"
+                            )
+                            val pillColor by animateColorAsState(
+                                targetValue = if (selected) ZhixuColors.RedWash else Color.Transparent,
+                                animationSpec = tween(durationMillis = 180),
+                                label = "tabPill"
+                            )
+                            val iconScale by animateFloatAsState(
+                                targetValue = if (selected) 1.08f else 1f,
+                                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                label = "tabScale"
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = { navigateToBottomTab(route) }
+                                    ),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(44.dp)
+                                        .height(26.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(pillColor),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(contentAlignment = Alignment.TopEnd) {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = label,
+                                            tint = tint,
+                                            modifier = Modifier
+                                                .size(20.dp)
+                                                .graphicsLayer {
+                                                    scaleX = iconScale
+                                                    scaleY = iconScale
+                                                }
+                                        )
+                                        if (showLiveDot) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .offset(x = 4.dp, y = (-2).dp)
+                                                    .size(5.5.dp)
+                                                    .clip(CircleShape)
+                                                    .background(dotColor)
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Text(
+                                    text = label,
+                                    fontSize = 11.sp,
+                                    lineHeight = 14.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = tint
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
         }
     }
 
