@@ -16,12 +16,15 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -46,12 +49,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -107,6 +113,8 @@ import site.sangyong.zhixu.core.ui.ZhixuPrimaryButton
 import site.sangyong.zhixu.core.ui.ZhixuReadingProgressBar
 import site.sangyong.zhixu.data.model.CategoryDto
 import site.sangyong.zhixu.data.model.PaperDto
+import site.sangyong.zhixu.ui.common.ZhixuTopScrimFeatherHeight
+import site.sangyong.zhixu.ui.common.ZhixuTopScrimHeader
 import site.sangyong.zhixu.ui.home.PaperThumbnailBox
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -208,16 +216,20 @@ fun LibraryScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(ZhixuColors.PaperBg)
-    ) {
-        // Header + Search + Category Chips
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    var headerHeightPx by remember { mutableIntStateOf(0) }
+    val contentTopPadding = if (headerHeightPx > 0) {
+        (with(density) { headerHeightPx.toDp() } - ZhixuTopScrimFeatherHeight).coerceAtLeast(statusBarTop)
+    } else {
+        statusBarTop + 146.dp
+    }
+    val pullRefreshState = rememberPullToRefreshState()
+
+    val headerContent: @Composable () -> Unit = {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                .padding(start = 16.dp, end = 10.dp, top = 8.dp, bottom = 4.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
@@ -625,21 +637,39 @@ fun LibraryScreen(
                 }
             }
         }
+    }
 
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ZhixuColors.PaperBg)
+    ) {
         PullToRefreshBox(
             isRefreshing = state.isRefreshing,
             onRefresh = { viewModel.refresh(initial = false) },
+            state = pullRefreshState,
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = pullRefreshState,
+                    isRefreshing = state.isRefreshing,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = contentTopPadding),
+                    containerColor = ZhixuColors.SheetWhite,
+                    color = ZhixuColors.CinnabarRed
+                )
+            },
             modifier = Modifier
-                .weight(1f)
+                .fillMaxSize()
                 .nestedScroll(searchCollapseConnection)
         ) {
             if (state.isLoading) {
-                ZhixuLibrarySkeleton(modifier = Modifier.fillMaxSize())
+                ZhixuLibrarySkeleton(modifier = Modifier.fillMaxSize().padding(top = contentTopPadding))
             } else {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + bottomContentPadding),
+                    contentPadding = PaddingValues(start = 16.dp, top = contentTopPadding + 10.dp, end = 16.dp, bottom = 16.dp + bottomContentPadding),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     if (state.notice != null) {
@@ -841,6 +871,13 @@ fun LibraryScreen(
                     }
                 }
             }
+        }
+
+        ZhixuTopScrimHeader(
+            onMeasuredHeightPx = { headerHeightPx = it },
+            modifier = Modifier.align(Alignment.TopCenter)
+        ) {
+            headerContent()
         }
     }
 

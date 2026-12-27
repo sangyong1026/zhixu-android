@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,6 +23,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -35,6 +38,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -52,6 +57,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -90,6 +96,8 @@ import kotlin.math.roundToInt
 import site.sangyong.zhixu.ui.agent.AgentBannerReducer
 import site.sangyong.zhixu.ui.agent.AgentBannerStatus
 import site.sangyong.zhixu.ui.agent.RunningAgentBanner
+import site.sangyong.zhixu.ui.common.ZhixuTopScrimFeatherHeight
+import site.sangyong.zhixu.ui.common.ZhixuTopScrimHeader
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -137,94 +145,40 @@ fun HomeScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    Column(
+    val density = LocalDensity.current
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    var headerHeightPx by remember { mutableIntStateOf(0) }
+    val contentTopPadding = if (headerHeightPx > 0) {
+        (with(density) { headerHeightPx.toDp() } - ZhixuTopScrimFeatherHeight).coerceAtLeast(statusBarTop)
+    } else {
+        statusBarTop + 62.dp
+    }
+    val pullRefreshState = rememberPullToRefreshState()
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(ZhixuColors.PaperBg)
     ) {
-        // Top Header with Serif Brand + White Shadowed Account Pill
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 18.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                ZhixuBrandMark(width = 30.dp)
-                Column {
-                    Text("知序", style = MaterialTheme.typography.titleLarge)
-                    Text("研究阅读与随身讲稿", style = MaterialTheme.typography.labelSmall)
-                }
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Box(contentAlignment = Alignment.TopEnd) {
-                    ZhixuIconButton(
-                        icon = Lucide.Settings,
-                        contentDescription = if (hasUpdateAvailable) "应用设置（有新版本）" else "应用设置",
-                        tint = ZhixuColors.InkPrimary,
-                        onClick = onOpenSettings
-                    )
-                    if (hasUpdateAvailable) {
-                        Box(
-                            modifier = Modifier
-                                .offset(x = (-10).dp, y = 10.dp)
-                                .size(7.5.dp)
-                                .clip(CircleShape)
-                                .background(ZhixuColors.CinnabarRed)
-                                .border(1.2.dp, ZhixuColors.PaperBg, CircleShape)
-                        )
-                    }
-                }
-                Surface(
-                    shape = CircleShape,
-                    color = ZhixuColors.SheetWhite,
-                    border = BorderStroke(0.6.dp, ZhixuColors.Hairline),
-                    shadowElevation = 0.dp,
-                    modifier = Modifier
-                        .shadow(2.dp, CircleShape, ambientColor = ZhixuColors.ShadowAmbient, spotColor = ZhixuColors.ShadowSpot)
-                        .clip(CircleShape)
-                        .clickable(onClick = onOpenAccount)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(if (state.error == null) ZhixuColors.LiveGreen else ZhixuColors.PausedAmber)
-                        )
-                        Text(
-                            text = state.username.ifBlank { "我的账号" },
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = ZhixuColors.InkPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 110.dp)
-                        )
-                    }
-                }
-            }
-        }
-
         PullToRefreshBox(
             isRefreshing = state.isRefreshing,
             onRefresh = { viewModel.refresh(initial = false) },
-            modifier = Modifier.weight(1f)
+            state = pullRefreshState,
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = pullRefreshState,
+                    isRefreshing = state.isRefreshing,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = contentTopPadding),
+                    containerColor = ZhixuColors.SheetWhite,
+                    color = ZhixuColors.CinnabarRed
+                )
+            },
+            modifier = Modifier.fillMaxSize()
         ) {
             if (state.isLoading) {
-                ZhixuHomeSkeleton(modifier = Modifier.fillMaxSize())
+                ZhixuHomeSkeleton(modifier = Modifier.fillMaxSize().padding(top = contentTopPadding))
             } else {
                 val activeSessions = state.activeSessions
                 val hasLiveDemo = activeSessions.isNotEmpty()
@@ -233,7 +187,7 @@ fun HomeScreen(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + bottomContentPadding),
+                    contentPadding = PaddingValues(start = 16.dp, top = contentTopPadding + 10.dp, end = 16.dp, bottom = 16.dp + bottomContentPadding),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     if (state.error != null) {
@@ -827,6 +781,87 @@ fun HomeScreen(
                                     )
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Floating Header with Soft Paper-Tinted Gradient Scrim
+        ZhixuTopScrimHeader(
+            onMeasuredHeightPx = { headerHeightPx = it },
+            modifier = Modifier.align(Alignment.TopCenter)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 18.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ZhixuBrandMark(width = 30.dp)
+                    Column {
+                        Text("知序", style = MaterialTheme.typography.titleLarge)
+                        Text("研究阅读与随身讲稿", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Box(contentAlignment = Alignment.TopEnd) {
+                        ZhixuIconButton(
+                            icon = Lucide.Settings,
+                            contentDescription = if (hasUpdateAvailable) "应用设置（有新版本）" else "应用设置",
+                            tint = ZhixuColors.InkPrimary,
+                            onClick = onOpenSettings
+                        )
+                        if (hasUpdateAvailable) {
+                            Box(
+                                modifier = Modifier
+                                    .offset(x = (-10).dp, y = 10.dp)
+                                    .size(7.5.dp)
+                                    .clip(CircleShape)
+                                    .background(ZhixuColors.CinnabarRed)
+                                    .border(1.2.dp, ZhixuColors.PaperBg, CircleShape)
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = ZhixuColors.SheetWhite,
+                        border = BorderStroke(0.6.dp, ZhixuColors.Hairline),
+                        shadowElevation = 0.dp,
+                        modifier = Modifier
+                            .shadow(2.dp, CircleShape, ambientColor = ZhixuColors.ShadowAmbient, spotColor = ZhixuColors.ShadowSpot)
+                            .clip(CircleShape)
+                            .clickable(onClick = onOpenAccount)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(if (state.error == null) ZhixuColors.LiveGreen else ZhixuColors.PausedAmber)
+                            )
+                            Text(
+                                text = state.username.ifBlank { "我的账号" },
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = ZhixuColors.InkPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 110.dp)
+                            )
                         }
                     }
                 }

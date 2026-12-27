@@ -605,13 +605,14 @@ private fun ZhixuRootApp(
         @Composable
         fun TabPageContainer(
             reserveBottomBarSpace: Boolean = false,
+            edgeToEdgeTop: Boolean = false,
             content: @Composable () -> Unit
         ) {
             val bottomPad = if (reserveBottomBarSpace) PaddingValues(bottom = measuredBottomBarHeightDp) else PaddingValues(0.dp)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .statusBarsPadding()
+                    .then(if (edgeToEdgeTop) Modifier else Modifier.statusBarsPadding())
                     .then(if (reserveBottomBarSpace) Modifier.padding(bottomPad).consumeWindowInsets(bottomPad) else Modifier.nestedScroll(bottomBarScrollConnection))
             ) {
                 content()
@@ -691,7 +692,7 @@ private fun ZhixuRootApp(
             }
 
             composable(Routes.HOME) {
-                TabPageContainer {
+                TabPageContainer(edgeToEdgeTop = true) {
                     val vm: HomeViewModel = viewModel(factory = HomeViewModel.Factory(repo))
                     HomeScreen(
                         viewModel = vm,
@@ -715,7 +716,7 @@ private fun ZhixuRootApp(
             }
 
             composable(Routes.LIBRARY) {
-                TabPageContainer {
+                TabPageContainer(edgeToEdgeTop = true) {
                     val vm: LibraryViewModel = viewModel(factory = LibraryViewModel.Factory(repo))
                     LibraryScreen(
                         viewModel = vm,
@@ -730,7 +731,7 @@ private fun ZhixuRootApp(
             }
 
             composable(Routes.PRESENTATIONS) {
-                TabPageContainer {
+                TabPageContainer(edgeToEdgeTop = true) {
                     val vm: PresentationsViewModel = viewModel(factory = PresentationsViewModel.Factory(repo))
                     PresentationsScreen(
                         viewModel = vm,
