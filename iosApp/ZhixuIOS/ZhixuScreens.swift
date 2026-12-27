@@ -2712,7 +2712,6 @@ struct ZhixuAgentView: View {
     @State private var historySearch = ""
     @State private var activePreview: WebPreviewRoute? = nil
     @State private var pendingDeleteConv: AgentDeleteTarget? = nil
-    @State private var pendingDeleteActiveConv: AgentDeleteTarget? = nil
     @State private var composerDraft: String = ""
     @FocusState private var composerFocused: Bool
 
@@ -2993,34 +2992,10 @@ struct ZhixuAgentView: View {
                     }
                 }
                 ToolbarItem(placement: .principal) {
-                    let headerTitle = store.agentState.thread?.title?.isEmpty == false ? (store.agentState.thread?.title ?? "AI 助手") : "AI 助手"
-                    if let activeId = store.agentState.activeConversationId, !activeId.isEmpty {
-                        Menu {
-                            Button(role: .destructive) {
-                                let title = store.agentState.thread?.title?.isEmpty == false
-                                    ? (store.agentState.thread?.title ?? "当前对话")
-                                    : "当前对话"
-                                pendingDeleteActiveConv = AgentDeleteTarget(conversationId: activeId, title: title)
-                            } label: {
-                                Label("删除当前对话", systemImage: "trash")
-                            }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Text(headerTitle)
-                                    .font(.zhixuSerif(16.5, weight: .bold))
-                                    .foregroundStyle(Color.zhixuInkPrimary)
-                                    .lineLimit(1)
-                                Image(systemName: "chevron.down")
-                                    .font(.system(size: 9, weight: .semibold))
-                                    .foregroundStyle(Color.zhixuInkMuted)
-                            }
-                        }
-                    } else {
-                        Text(headerTitle)
-                            .font(.zhixuSerif(16.5, weight: .bold))
-                            .foregroundStyle(Color.zhixuInkPrimary)
-                            .lineLimit(1)
-                    }
+                    Text(store.agentState.thread?.title?.isEmpty == false ? (store.agentState.thread?.title ?? "AI 助手") : "AI 助手")
+                        .font(.zhixuSerif(16.5, weight: .bold))
+                        .foregroundStyle(Color.zhixuInkPrimary)
+                        .lineLimit(1)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -3031,26 +3006,6 @@ struct ZhixuAgentView: View {
                         Image(systemName: "square.and.pencil")
                     }
                     .accessibilityLabel("新建对话")
-                }
-            }
-            .confirmationDialog(
-                "删除这次对话？",
-                isPresented: Binding(
-                    get: { pendingDeleteActiveConv != nil },
-                    set: { if !$0 { pendingDeleteActiveConv = nil } }
-                ),
-                titleVisibility: .visible
-            ) {
-                if let target = pendingDeleteActiveConv {
-                    Button("删除对话", role: .destructive) {
-                        store.bridge.agentCoordinator.deleteConversation(conversationId: target.conversationId)
-                        pendingDeleteActiveConv = nil
-                    }
-                }
-                Button("取消", role: .cancel) { pendingDeleteActiveConv = nil }
-            } message: {
-                if let target = pendingDeleteActiveConv {
-                    Text("「\(target.title)」的全部消息和任务记录将永久删除。已生成的演示稿件会继续保留在「演示」里。")
                 }
             }
             .sheet(isPresented: $showAttachmentSheet) {
