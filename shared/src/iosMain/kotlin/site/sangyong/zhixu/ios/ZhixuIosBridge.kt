@@ -19,7 +19,9 @@ import site.sangyong.zhixu.data.model.MaterialAttachmentDto
 import site.sangyong.zhixu.data.model.PaperAnnotationDto
 import site.sangyong.zhixu.data.model.PaperDto
 import site.sangyong.zhixu.data.model.ReadingOverviewResponse
+import site.sangyong.zhixu.data.model.ReadingStateDto
 import site.sangyong.zhixu.data.model.SaveAnnotationRequest
+import site.sangyong.zhixu.data.model.SaveReadingRequest
 import site.sangyong.zhixu.data.model.SpeakerSlide
 import site.sangyong.zhixu.data.model.StartSpeakerResponse
 import site.sangyong.zhixu.data.model.researchLayoutDisplayName
@@ -801,6 +803,41 @@ class ZhixuIosBridge {
                 homeController.refresh(initial = false)
                 onSuccess()
             }.onFailure { err ->
+                onError(gateway.formatError(err))
+            }
+        }
+    }
+
+    fun loadPaperReadingStateAsync(
+        paperId: String,
+        onSuccess: (ReadingStateDto) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        mainScope.launch {
+            runCatching {
+                gateway.client.getReadingState(paperId)
+            }.onSuccess(onSuccess).onFailure { err ->
+                onError(gateway.formatError(err))
+            }
+        }
+    }
+
+    fun savePaperReadingPageAsync(
+        paperId: String,
+        page: Int,
+        observed: Double,
+        onSuccess: (ReadingStateDto) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val req = SaveReadingRequest(
+            page = page.coerceAtLeast(1),
+            zoom = "fit",
+            observed = observed
+        )
+        mainScope.launch {
+            runCatching {
+                gateway.client.saveReadingState(paperId, req)
+            }.onSuccess(onSuccess).onFailure { err ->
                 onError(gateway.formatError(err))
             }
         }

@@ -61,8 +61,10 @@ import site.sangyong.zhixu.data.model.MaterialDto
 import site.sangyong.zhixu.data.model.OkResponse
 import site.sangyong.zhixu.data.model.PaperAnnotationDto
 import site.sangyong.zhixu.data.model.ReadingOverviewResponse
+import site.sangyong.zhixu.data.model.ReadingStateDto
 import site.sangyong.zhixu.data.model.ReorderCategoriesRequest
 import site.sangyong.zhixu.data.model.SaveAnnotationRequest
+import site.sangyong.zhixu.data.model.SaveReadingRequest
 import site.sangyong.zhixu.data.model.SpeakerManageSourcesResponse
 import site.sangyong.zhixu.data.model.StartSpeakerRequest
 import site.sangyong.zhixu.data.model.StartSpeakerResponse
@@ -187,6 +189,16 @@ class ZhixuKtorClient(
 
     suspend fun getReadingOverview(): ReadingOverviewResponse =
         httpClient.get(resolveUrl("/api/reading")).body()
+
+    suspend fun getReadingState(paperId: String): ReadingStateDto =
+        httpClient.get(resolveUrl("/api/reading/$paperId")).body()
+
+    suspend fun saveReadingState(paperId: String, request: SaveReadingRequest): ReadingStateDto =
+        httpClient.put(resolveUrl("/api/reading/$paperId")) {
+            applyWriteHeaders()
+            contentType(ContentType.Application.Json)
+            setBody(request)
+        }.body()
 
     suspend fun getLiterature(): LiteratureResponse =
         httpClient.get(resolveUrl("/api/literature")).body()

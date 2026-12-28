@@ -2189,22 +2189,67 @@ private struct ZhixuLocalPdfSheetView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var currentPage: Int = 1
     @State private var pageCount: Int = 0
+    @State private var jumpTargetPage: Int? = nil
+    @State private var jumpNonce: Int = 0
     @State private var shareItem: ZhixuShareItem? = nil
 
     var body: some View {
         NavigationStack {
             ZStack(alignment: .bottom) {
                 Color.zhixuPaperBg.ignoresSafeArea()
-                PDFKitRepresentable(filePath: localPath, currentPage: $currentPage, pageCount: $pageCount)
+                PDFKitRepresentable(
+                    filePath: localPath,
+                    currentPage: $currentPage,
+                    pageCount: $pageCount,
+                    targetPage: jumpTargetPage,
+                    jumpNonce: jumpNonce
+                )
                     .ignoresSafeArea(.container, edges: .bottom)
                 if pageCount > 0 {
-                    Text("\(currentPage) / \(pageCount)")
-                        .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(Color.zhixuInkPrimary)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 7)
-                        .zhixuLiquidGlass(in: Capsule())
-                        .padding(.bottom, 16)
+                    HStack(spacing: 4) {
+                        Button {
+                            let target = max(1, currentPage - 1)
+                            guard target != currentPage else { return }
+                            ZhixuHaptics.selection()
+                            jumpTargetPage = target
+                            jumpNonce += 1
+                        } label: {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(currentPage > 1 ? Color.zhixuInkPrimary : Color.zhixuInkSubtle)
+                                .frame(width: 30, height: 30)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(currentPage <= 1)
+                        .accessibilityLabel("上一页")
+
+                        Text("\(currentPage) / \(pageCount)")
+                            .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(Color.zhixuInkPrimary)
+                            .padding(.horizontal, 8)
+
+                        Button {
+                            let target = min(pageCount, currentPage + 1)
+                            guard target != currentPage else { return }
+                            ZhixuHaptics.selection()
+                            jumpTargetPage = target
+                            jumpNonce += 1
+                        } label: {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(currentPage < pageCount ? Color.zhixuInkPrimary : Color.zhixuInkSubtle)
+                                .frame(width: 30, height: 30)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(currentPage >= pageCount)
+                        .accessibilityLabel("下一页")
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .zhixuLiquidGlass(in: Capsule(), interactive: true)
+                    .padding(.bottom, 16)
                 }
             }
             .navigationTitle(title)
@@ -4651,6 +4696,7 @@ final class ZhixuSyncPDFView: PDFView {
     var onAnnotateSelection: ((ZhixuPdfTextSelectionPayload, Bool) -> Void)?
     var onTapAnnotationId: ((String) -> Void)?
     private var didLayoutWithNonZeroBounds = false
+    private var lastLaidOutBoundsSize: CGSize = .zero
     private let highlightTapDelegate = ZhixuHighlightTapDelegate()
     private var tapRecognizerInstalled = false
 
@@ -4666,18 +4712,38 @@ final class ZhixuSyncPDFView: PDFView {
         addGestureRecognizer(tap)
     }
 
+    func syncScaleToFit(resetToFit: Bool) {
+        guard document != nil, bounds.width > 1, bounds.height > 1 else { return }
+        autoScales = true
+        let fit = scaleFactorForSizeToFit
+        guard fit.isFinite && fit > 0 else { return }
+        minScaleFactor = fit * 0.9
+        maxScaleFactor = max(fit * 5.0, 4.0)
+        if resetToFit || scaleFactor < minScaleFactor || scaleFactor > maxScaleFactor {
+            scaleFactor = fit
+        }
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
-        if !didLayoutWithNonZeroBounds && bounds.width > 1 && bounds.height > 1 {
-            didLayoutWithNonZeroBounds = true
-            DispatchQueue.main.async { [weak self] in
-                self?.onReadyForInitialJump?()
+        if bounds.width > 1 && bounds.height > 1 {
+            if bounds.size != lastLaidOutBoundsSize {
+                let firstValid = !didLayoutWithNonZeroBounds
+                lastLaidOutBoundsSize = bounds.size
+                syncScaleToFit(resetToFit: firstValid)
+            }
+            if !didLayoutWithNonZeroBounds {
+                didLayoutWithNonZeroBounds = true
+                DispatchQueue.main.async { [weak self] in
+                    self?.onReadyForInitialJump?()
+                }
             }
         }
     }
 
     func resetInitialLayoutFlag() {
         didLayoutWithNonZeroBounds = bounds.width > 1 && bounds.height > 1
+        lastLaidOutBoundsSize = didLayoutWithNonZeroBounds ? bounds.size : .zero
     }
 
     override func buildMenu(with builder: any UIMenuBuilder) {
@@ -4799,12 +4865,17 @@ final class ZhixuSyncPDFView: PDFView {
         if let sv = innerScrollView {
             sv.setContentOffset(sv.contentOffset, animated: false)
         }
-        let crop = target.bounds(for: .cropBox)
-        let dest = PDFDestination(page: target, at: CGPoint(x: 0, y: crop.maxY))
-        go(to: dest)
-        if currentPage != target {
+        if displayDirection == .horizontal {
             go(to: target)
+        } else {
+            let crop = target.bounds(for: .cropBox)
+            let dest = PDFDestination(page: target, at: CGPoint(x: 0, y: crop.maxY))
+            go(to: dest)
+            if currentPage != target {
+                go(to: target)
+            }
         }
+        syncScaleToFit(resetToFit: false)
     }
 }
 
@@ -4828,7 +4899,6 @@ struct PDFKitRepresentable: UIViewRepresentable {
         let view = ZhixuSyncPDFView()
         view.autoScales = true
         view.installHighlightTapIfNeeded()
-        context.coordinator.applyPagingModeIfNeeded(in: view, isHorizontal: isHorizontalPaging)
         view.backgroundColor = UIColor.systemBackground
         view.onAnnotateSelection = onAnnotateSelection
         view.onTapAnnotationId = onTapAnnotationId
@@ -4838,6 +4908,7 @@ struct PDFKitRepresentable: UIViewRepresentable {
             coordinator.performPendingInitialJump(in: view)
         }
         let reloaded = context.coordinator.loadDocumentIfNeeded(in: view, filePath: filePath, initialPage: targetPage)
+        context.coordinator.applyPagingModeIfNeeded(in: view, isHorizontal: isHorizontalPaging)
         context.coordinator.syncAnnotationsIfNeeded(in: view, annotations: annotations, force: reloaded)
         context.coordinator.lastJumpNonce = jumpNonce
         NotificationCenter.default.addObserver(
@@ -4854,8 +4925,8 @@ struct PDFKitRepresentable: UIViewRepresentable {
         context.coordinator.pdfView = uiView
         uiView.onAnnotateSelection = onAnnotateSelection
         uiView.onTapAnnotationId = onTapAnnotationId
-        context.coordinator.applyPagingModeIfNeeded(in: uiView, isHorizontal: isHorizontalPaging)
         let reloaded = context.coordinator.loadDocumentIfNeeded(in: uiView, filePath: filePath, initialPage: targetPage)
+        context.coordinator.applyPagingModeIfNeeded(in: uiView, isHorizontal: isHorizontalPaging)
         context.coordinator.syncAnnotationsIfNeeded(in: uiView, annotations: annotations, force: reloaded)
         if !reloaded, let syncPage = targetPage {
             let nonceChanged = context.coordinator.lastJumpNonce != jumpNonce
@@ -4982,10 +5053,18 @@ struct PDFKitRepresentable: UIViewRepresentable {
         func applyPagingModeIfNeeded(in pdfView: ZhixuSyncPDFView, isHorizontal: Bool) {
             guard lastIsHorizontal != isHorizontal else { return }
             lastIsHorizontal = isHorizontal
-            pdfView.displayMode = isHorizontal ? .singlePage : .singlePageContinuous
+            let preservePage = pdfView.currentPage
+            pdfView.usePageViewController(false, withViewOptions: nil)
+            pdfView.displayMode = .singlePageContinuous
             pdfView.displayDirection = isHorizontal ? .horizontal : .vertical
-            pdfView.usePageViewController(isHorizontal, withViewOptions: nil)
-            pdfView.autoScales = true
+            pdfView.displaysPageBreaks = true
+            pdfView.pageBreakMargins = isHorizontal
+                ? UIEdgeInsets(top: 8, left: 10, bottom: 8, right: 10)
+                : UIEdgeInsets(top: 6, left: 0, bottom: 6, right: 0)
+            pdfView.syncScaleToFit(resetToFit: true)
+            if let preservePage {
+                pdfView.go(to: preservePage)
+            }
         }
 
         private var isProgrammaticJumpActive: Bool {
@@ -5004,6 +5083,7 @@ struct PDFKitRepresentable: UIViewRepresentable {
             guard let doc = PDFDocument(url: URL(fileURLWithPath: filePath)) else { return false }
             suppressProgrammatic(for: 0.6)
             pdfView.document = doc
+            pdfView.syncScaleToFit(resetToFit: true)
             lastRequestedTargetPage = initialPage
             let initialClamped = initialPage.map { max(1, min($0, max(doc.pageCount, 1))) } ?? 1
             if let requested = initialPage, requested > 1 {
@@ -5017,7 +5097,8 @@ struct PDFKitRepresentable: UIViewRepresentable {
             } else {
                 pendingInitialPage = nil
             }
-            DispatchQueue.main.async {
+            DispatchQueue.main.async { [weak pdfView] in
+                pdfView?.syncScaleToFit(resetToFit: true)
                 self.parent.pageCount = doc.pageCount
                 self.parent.currentPage = initialClamped
             }
@@ -5028,12 +5109,13 @@ struct PDFKitRepresentable: UIViewRepresentable {
             guard let page = pendingInitialPage else { return }
             pendingInitialPage = nil
             suppressProgrammatic(for: 0.5)
-            pdfView.scaleFactor = pdfView.scaleFactorForSizeToFit
+            pdfView.syncScaleToFit(resetToFit: true)
             pdfView.jumpToTopOfPage(page)
             // Second pass after PDFKit finishes laying out continuous scroll content
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self, weak pdfView] in
                 guard let self, let pdfView else { return }
                 self.suppressProgrammatic(for: 0.35)
+                pdfView.syncScaleToFit(resetToFit: false)
                 pdfView.jumpToTopOfPage(page)
             }
         }
@@ -5107,6 +5189,10 @@ struct ZhixuPdfReaderView: View {
     @State private var immersiveMode: Bool = false
     @State private var showQuickToolsSheet: Bool = false
     @State private var scrubPageValue: Double = 1.0
+    @State private var hasUserNavigated: Bool = false
+    @State private var readingObservedSec: Double = 0
+    @State private var saveProgressTask: Task<Void, Never>? = nil
+    @State private var lastSavedPage: Int = 0
 
     private var useNightInvert: Bool {
         switch store.appSettings.pdfColorFilterMode {
@@ -5145,6 +5231,10 @@ struct ZhixuPdfReaderView: View {
                         jumpNonce: jumpNonce,
                         isHorizontalPaging: store.appSettings.pdfPagingMode == .horizontal,
                         annotations: annotations,
+                        onUserPageChanged: { page, _ in
+                            hasUserNavigated = true
+                            scheduleSaveReadingPage(page)
+                        },
                         onAnnotateSelection: { payload, quickHighlight in
                             if quickHighlight {
                                 quickSaveHighlight(payload)
@@ -5218,24 +5308,67 @@ struct ZhixuPdfReaderView: View {
                         }
 
                         if pageCount > 0 {
-                            Button {
-                                ZhixuHaptics.selection()
-                                scrubPageValue = Double(currentPage)
-                                showQuickToolsSheet = true
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Image(systemName: "slider.horizontal.3")
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(Color.zhixuInkMuted)
-                                    Text("\(currentPage) / \(pageCount)")
-                                        .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
-                                        .foregroundStyle(Color.zhixuInkPrimary)
+                            HStack(spacing: 4) {
+                                Button {
+                                    let target = max(1, currentPage - 1)
+                                    guard target != currentPage else { return }
+                                    ZhixuHaptics.selection()
+                                    hasUserNavigated = true
+                                    jumpTargetPage = target
+                                    jumpNonce += 1
+                                    scheduleSaveReadingPage(target)
+                                } label: {
+                                    Image(systemName: "chevron.left")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(currentPage > 1 ? Color.zhixuInkPrimary : Color.zhixuInkSubtle)
+                                        .frame(width: 30, height: 30)
+                                        .contentShape(Circle())
                                 }
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 7)
-                                .zhixuLiquidGlass(in: Capsule(), interactive: true)
+                                .buttonStyle(.plain)
+                                .disabled(currentPage <= 1)
+                                .accessibilityLabel("上一页")
+
+                                Button {
+                                    ZhixuHaptics.selection()
+                                    scrubPageValue = Double(currentPage)
+                                    showQuickToolsSheet = true
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        Image(systemName: "slider.horizontal.3")
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .foregroundStyle(Color.zhixuInkMuted)
+                                        Text("\(currentPage) / \(pageCount)")
+                                            .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                                            .foregroundStyle(Color.zhixuInkPrimary)
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .frame(height: 30)
+                                    .contentShape(Capsule())
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    let target = min(pageCount, currentPage + 1)
+                                    guard target != currentPage else { return }
+                                    ZhixuHaptics.selection()
+                                    hasUserNavigated = true
+                                    jumpTargetPage = target
+                                    jumpNonce += 1
+                                    scheduleSaveReadingPage(target)
+                                } label: {
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(currentPage < pageCount ? Color.zhixuInkPrimary : Color.zhixuInkSubtle)
+                                        .frame(width: 30, height: 30)
+                                        .contentShape(Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(currentPage >= pageCount)
+                                .accessibilityLabel("下一页")
                             }
-                            .buttonStyle(.plain)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .zhixuLiquidGlass(in: Capsule(), interactive: true)
                         }
                     }
                     .padding(.bottom, 16)
@@ -5363,8 +5496,11 @@ struct ZhixuPdfReaderView: View {
                                 step: 1
                             ) { editing in
                                 if !editing {
-                                    jumpTargetPage = Int(scrubPageValue.rounded())
+                                    let target = Int(scrubPageValue.rounded())
+                                    hasUserNavigated = true
+                                    jumpTargetPage = target
                                     jumpNonce += 1
+                                    scheduleSaveReadingPage(target)
                                 }
                             }
                             .tint(Color.zhixuCinnabar)
@@ -5372,6 +5508,23 @@ struct ZhixuPdfReaderView: View {
                                 ZhixuHaptics.selection()
                             }
                         }
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("翻页方向")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(Color.zhixuInkPrimary)
+                        Picker("翻页方向", selection: Binding(
+                            get: { store.appSettings.pdfPagingMode },
+                            set: {
+                                ZhixuHaptics.selection()
+                                store.bridge.setPdfPagingMode(mode: $0)
+                            }
+                        )) {
+                            Text("左右翻页").tag(PdfPagingMode.horizontal)
+                            Text("上下连贯").tag(PdfPagingMode.verticalContinuous)
+                        }
+                        .pickerStyle(.segmented)
                     }
 
                     VStack(alignment: .leading, spacing: 8) {
@@ -5420,7 +5573,7 @@ struct ZhixuPdfReaderView: View {
                     }
                 }
             }
-            .presentationDetents([.height(290)])
+            .presentationDetents([.height(355)])
         }
         .sheet(item: $shareItem) { item in
             ZhixuActivityShareSheet(items: item.items)
@@ -5430,6 +5583,21 @@ struct ZhixuPdfReaderView: View {
         }
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = store.appSettings.keepScreenOn
+            store.bridge.loadPaperReadingStateAsync(
+                paperId: route.paperId,
+                onSuccess: { rs in
+                    Task { @MainActor in
+                        self.readingObservedSec = rs.serverTime?.doubleValue ?? rs.observed
+                        let remotePage = Int(rs.page)
+                        if remotePage > 1 && !self.hasUserNavigated {
+                            self.lastSavedPage = remotePage
+                            self.jumpTargetPage = remotePage
+                            self.jumpNonce += 1
+                        }
+                    }
+                },
+                onError: { _ in }
+            )
             store.bridge.loadPaperAnnotationsAsync(
                 paperId: route.paperId,
                 onSuccess: { list in
@@ -5451,6 +5619,49 @@ struct ZhixuPdfReaderView: View {
         }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
+            saveProgressTask?.cancel()
+            if currentPage >= 1 && currentPage != lastSavedPage && hasUserNavigated {
+                scheduleSaveReadingPage(currentPage, immediate: true)
+            }
+        }
+    }
+
+    private func scheduleSaveReadingPage(_ page: Int, immediate: Bool = false) {
+        let clamped = max(1, page)
+        saveProgressTask?.cancel()
+        if immediate {
+            lastSavedPage = clamped
+            store.bridge.savePaperReadingPageAsync(
+                paperId: route.paperId,
+                page: Int32(clamped),
+                observed: readingObservedSec,
+                onSuccess: { rs in
+                    Task { @MainActor in
+                        self.readingObservedSec = rs.serverTime?.doubleValue ?? rs.observed
+                    }
+                },
+                onError: { _ in }
+            )
+            return
+        }
+        saveProgressTask = Task {
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard clamped != self.lastSavedPage else { return }
+                self.lastSavedPage = clamped
+                self.store.bridge.savePaperReadingPageAsync(
+                    paperId: self.route.paperId,
+                    page: Int32(clamped),
+                    observed: self.readingObservedSec,
+                    onSuccess: { rs in
+                        Task { @MainActor in
+                            self.readingObservedSec = rs.serverTime?.doubleValue ?? rs.observed
+                        }
+                    },
+                    onError: { _ in }
+                )
+            }
         }
     }
 
@@ -5902,6 +6113,8 @@ struct WKWebViewRepresentable: UIViewRepresentable {
     let url: URL?
     let localFilePath: String?
     var estimatedProgress: Binding<Double>? = nil
+    var allowsBackForwardGestures: Bool = true
+    var disableBounce: Bool = false
 
     func makeCoordinator() -> Coordinator {
         Coordinator(estimatedProgress: estimatedProgress)
@@ -5915,7 +6128,10 @@ struct WKWebViewRepresentable: UIViewRepresentable {
             config.preferences.isElementFullscreenEnabled = true
         }
         let webView = WKWebView(frame: .zero, configuration: config)
-        webView.allowsBackForwardNavigationGestures = true
+        webView.allowsBackForwardNavigationGestures = allowsBackForwardGestures
+        if disableBounce {
+            webView.scrollView.bounces = false
+        }
         context.coordinator.observe(webView)
         loadContent(into: webView)
         return webView
@@ -6000,7 +6216,9 @@ struct ZhixuWebPreviewView: View {
                     bridge: bridge,
                     url: URL(string: route.url),
                     localFilePath: nil,
-                    estimatedProgress: $loadProgress
+                    estimatedProgress: $loadProgress,
+                    allowsBackForwardGestures: false,
+                    disableBounce: true
                 )
                 if loadProgress > 0.0 && loadProgress < 1.0 {
                     ZhixuReadingProgressBar(
